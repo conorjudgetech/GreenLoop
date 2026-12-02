@@ -1,8 +1,13 @@
 from http import HTTPStatus
+from typing import Annotated
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
+
+from app.db import get_session
 
 app = FastAPI(title="GreenLoop API")
 
@@ -17,5 +22,6 @@ def http_error(request: Request, exc: HTTPException) -> JSONResponse:
 
 
 @app.get("/api/health")
-def health() -> dict[str, str]:
+def health(session: Annotated[Session, Depends(get_session)]) -> dict[str, str]:
+    session.execute(text("SELECT 1"))
     return {"status": "ok"}
