@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,10 +15,17 @@ router = APIRouter()
 
 class Register(BaseModel):
     email: str
-    password: str
+    password: str = Field(min_length=8)
     name: str
     kind: str = "business"
     area: str
+
+    @field_validator("password")
+    @classmethod
+    def fits_in_bcrypt(cls, password: str) -> str:
+        if len(password.encode()) > auth.BCRYPT_MAX_BYTES:
+            raise ValueError(f"use at most {auth.BCRYPT_MAX_BYTES} bytes")
+        return password
 
 
 def business_out(business: Business) -> dict[str, str]:

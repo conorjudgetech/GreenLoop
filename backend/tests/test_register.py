@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import select
 
 from app.auth import check_password
@@ -36,3 +37,13 @@ def test_an_email_can_only_register_once(client):
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "email_taken"
+
+
+@pytest.mark.parametrize(
+    ("password", "status"),
+    [("1234567", 422), ("12345678", 201), ("é" * 36, 201), ("é" * 37, 422)],
+)
+def test_a_password_is_8_characters_to_72_bytes(client, password, status):
+    response = client.post("/api/auth/register", json={**BODY, "password": password})
+
+    assert response.status_code == status
