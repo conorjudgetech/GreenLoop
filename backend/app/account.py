@@ -28,6 +28,11 @@ class Register(BaseModel):
         return password
 
 
+class Login(BaseModel):
+    email: str
+    password: str
+
+
 def business_out(business: Business) -> dict[str, str]:
     return {
         "id": business.id,
@@ -52,4 +57,14 @@ def register(body: Register, session: Annotated[Session, Depends(get_session)]):
     )
     session.add(business)
     session.commit()
+    return {"business": business_out(business)}
+
+
+# Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-responses
+@router.post("/auth/login")
+def login(body: Login, session: Annotated[Session, Depends(get_session)]):
+    email = body.email.lower()
+    business = session.scalar(select(Business).where(Business.email == email))
+    if business is None or not auth.check_password(body.password, business.password_hash):
+        raise ApiError(401, "wrong_login", "That email and password do not match.")
     return {"business": business_out(business)}
