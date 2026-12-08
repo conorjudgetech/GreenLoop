@@ -2,6 +2,7 @@ from http import HTTPStatus
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -28,6 +29,14 @@ def http_error(request: Request, exc: HTTPException) -> JSONResponse:
 @app.exception_handler(ApiError)
 def api_error(request: Request, exc: ApiError) -> JSONResponse:
     return error(exc.status, exc.code, exc.message)
+
+
+# Source: https://fastapi.tiangolo.com/tutorial/handling-errors/#override-request-validation-exceptions
+@app.exception_handler(RequestValidationError)
+def invalid_input(request: Request, exc: RequestValidationError) -> JSONResponse:
+    first = exc.errors()[0]
+    field = ".".join(str(part) for part in first["loc"][1:])
+    return error(422, "invalid_input", f"Check {field or 'the request'}: {first['msg']}.")
 
 
 @app.get("/api/health")

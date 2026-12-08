@@ -47,3 +47,22 @@ def test_a_password_is_8_characters_to_72_bytes(client, password, status):
     response = client.post("/api/auth/register", json={**BODY, "password": password})
 
     assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("email", "not-an-email"),
+        ("password", "short"),
+        ("name", "   "),
+        ("kind", "shop"),
+        ("area", "Cork"),
+    ],
+)
+def test_bad_details_are_refused(client, field, value):
+    response = client.post("/api/auth/register", json={**BODY, field: value})
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "invalid_input"
+    assert error["message"].startswith(f"Check {field}:")

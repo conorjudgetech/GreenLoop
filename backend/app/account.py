@@ -1,24 +1,24 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import auth
 from app.db import get_session
 from app.errors import ApiError
-from app.models import Business
+from app.models import Area, Business
 
 router = APIRouter()
 
 
 class Register(BaseModel):
-    email: str
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
     password: str = Field(min_length=8)
-    name: str
-    kind: str = "business"
-    area: str
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    kind: Literal["business", "charity"] = "business"
+    area: Area
 
     @field_validator("password")
     @classmethod

@@ -1,8 +1,22 @@
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from sqlalchemy import String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+Area = Literal[
+    "Stoneybatter",
+    "Smithfield",
+    "The Liberties",
+    "Phibsborough",
+    "Temple Bar",
+    "Portobello",
+    "Ringsend",
+    "Drumcondra",
+    "Rathmines",
+    "Inchicore",
+]
 
 
 def new_id() -> str:
