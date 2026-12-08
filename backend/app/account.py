@@ -68,3 +68,8 @@ def login(body: Login, session: Annotated[Session, Depends(get_session)]):
     if business is None or not auth.check_password(body.password, business.password_hash):
         raise ApiError(401, "wrong_login", "That email and password do not match.")
     return {"token": auth.make_token(business.id), "business": business_out(business)}
+
+
+@router.get("/me")
+def me(business: Annotated[Business, Depends(auth.current_business)]):
+    return business_out(business)
