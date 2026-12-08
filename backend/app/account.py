@@ -64,9 +64,12 @@ def register(body: Register, session: Annotated[Session, Depends(get_session)]):
 @router.post("/auth/login")
 def login(body: Login, session: Annotated[Session, Depends(get_session)]):
     email = body.email.lower()
+    auth.check_login_allowed(email)
     business = session.scalar(select(Business).where(Business.email == email))
     if business is None or not auth.check_password(body.password, business.password_hash):
+        auth.record_failed_login(email)
         raise ApiError(401, "wrong_login", "That email and password do not match.")
+    auth.failed_logins.pop(email, None)
     return {"token": auth.make_token(business.id), "business": business_out(business)}
 
 

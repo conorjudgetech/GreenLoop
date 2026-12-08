@@ -1,4 +1,5 @@
 from datetime import timedelta
+from time import monotonic
 from typing import Annotated
 
 import bcrypt
@@ -14,6 +15,10 @@ from app.models import Business, utcnow
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt
 BCRYPT_MAX_BYTES = 72
 TOKEN_DAYS = 7
+# Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling
+MAX_FAILED_LOGINS = 5
+FAILED_LOGIN_WINDOW_SECONDS = 15 * 60
+failed_logins: dict[str, list[float]] = {}
 
 
 def hash_password(password: str) -> str:
@@ -54,3 +59,15 @@ def current_business(
     if business is None:
         raise ApiError(401, "not_signed_in", "Please sign in again.")
     return business
+
+
+def check_login_allowed(email: str) -> None:
+    cutoff = monotonic() - FAILED_LOGIN_WINDOW_SECONDS
+    recent = [failed_at for failed_at in failed_logins.get(email, []) if failed_at > cutoff]
+    failed_logins[email] = recent
+    if len(recent) >= MAX_FAILED_LOGINS:
+        raise ApiError(429, "too_many_attempts", "Too many attempts. Try again in 15 minutes.")
+
+
+def record_failed_login(email: str) -> None:
+    failed_logins.setdefault(email, []).append(monotonic())

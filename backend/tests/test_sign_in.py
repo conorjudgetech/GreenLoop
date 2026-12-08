@@ -96,3 +96,39 @@ def test_me_refuses_a_token_it_cannot_trust(client, registered):
 
         assert response.status_code == 401
         assert response.json()["error"]["code"] == "not_signed_in"
+
+
+def test_five_wrong_passwords_block_sign_in(client, registered):
+    for _ in range(5):
+        sign_in(client, "wrong-password")
+
+    response = sign_in(client)
+
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "too_many_attempts"
+
+
+def test_sign_in_opens_again_after_fifteen_minutes(client, registered, monkeypatch):
+    for _ in range(5):
+        sign_in(client, "wrong-password")
+    fifteen_minutes_later = auth.monotonic() + 15 * 60
+    monkeypatch.setattr(auth, "monotonic", lambda: fifteen_minutes_later)
+
+    assert sign_in(client).status_code == 200
+
+
+def test_signing_in_clears_the_wrong_passwords(client, registered):
+    for _ in range(4):
+        sign_in(client, "wrong-password")
+    sign_in(client)
+    for _ in range(4):
+        sign_in(client, "wrong-password")
+
+    assert sign_in(client).status_code == 200
+
+
+def test_wrong_passwords_only_block_that_email(client, registered):
+    for _ in range(5):
+        sign_in(client, PASSWORD, "nobody@cafe.example")
+
+    assert sign_in(client).status_code == 200

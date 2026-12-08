@@ -4,6 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from app import auth
 from app.config import settings
 from app.db import get_session
 from app.main import app
@@ -13,6 +14,11 @@ from app.models import Base
 @pytest.fixture(autouse=True)
 def fast_password_hashing(monkeypatch):
     monkeypatch.setattr(settings, "bcrypt_rounds", 4)
+
+
+@pytest.fixture(autouse=True)
+def no_failed_logins():
+    auth.failed_logins.clear()
 
 
 # Source: https://sqlmodel.tiangolo.com/tutorial/fastapi/tests/#pytest-fixtures
