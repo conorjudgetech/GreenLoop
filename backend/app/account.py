@@ -2,10 +2,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import auth
 from app.db import get_session
+from app.errors import ApiError
 from app.models import Business
 
 router = APIRouter()
@@ -31,8 +33,11 @@ def business_out(business: Business) -> dict[str, str]:
 
 @router.post("/auth/register", status_code=201)
 def register(body: Register, session: Annotated[Session, Depends(get_session)]):
+    email = body.email.lower()
+    if session.scalar(select(Business).where(Business.email == email)):
+        raise ApiError(409, "email_taken", "An account with that email already exists.")
     business = Business(
-        email=body.email,
+        email=email,
         password_hash=auth.hash_password(body.password),
         name=body.name,
         kind=body.kind,

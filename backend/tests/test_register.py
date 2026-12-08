@@ -27,3 +27,12 @@ def test_the_password_is_stored_as_a_hash(client, session):
     password_hash = session.scalar(select(Business.password_hash))
     assert password_hash != BODY["password"]
     assert check_password(BODY["password"], password_hash)
+
+
+def test_an_email_can_only_register_once(client):
+    client.post("/api/auth/register", json=BODY)
+
+    response = client.post("/api/auth/register", json={**BODY, "email": "AINE@cafe.example"})
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "email_taken"

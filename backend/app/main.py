@@ -9,17 +9,25 @@ from starlette.exceptions import HTTPException
 
 from app import account
 from app.db import get_session
+from app.errors import ApiError
 
 app = FastAPI(title="GreenLoop API")
+
+
+def error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
 
 @app.exception_handler(HTTPException)
 def http_error(request: Request, exc: HTTPException) -> JSONResponse:
     code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
-    return JSONResponse(
-        {"error": {"code": code, "message": str(exc.detail)}},
-        status_code=exc.status_code,
-    )
+    return error(exc.status_code, code, str(exc.detail))
+
+
+# Source: https://fastapi.tiangolo.com/tutorial/handling-errors/#install-custom-exception-handlers
+@app.exception_handler(ApiError)
+def api_error(request: Request, exc: ApiError) -> JSONResponse:
+    return error(exc.status, exc.code, exc.message)
 
 
 @app.get("/api/health")
