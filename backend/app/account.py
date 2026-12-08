@@ -57,7 +57,7 @@ def register(body: Register, session: Annotated[Session, Depends(get_session)]):
     )
     session.add(business)
     session.commit()
-    return {"business": business_out(business)}
+    return {"token": auth.make_token(business.id), "business": business_out(business)}
 
 
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-responses
@@ -67,4 +67,4 @@ def login(body: Login, session: Annotated[Session, Depends(get_session)]):
     business = session.scalar(select(Business).where(Business.email == email))
     if business is None or not auth.check_password(body.password, business.password_hash):
         raise ApiError(401, "wrong_login", "That email and password do not match.")
-    return {"business": business_out(business)}
+    return {"token": auth.make_token(business.id), "business": business_out(business)}
