@@ -1,9 +1,12 @@
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.config import settings
+from app.db import get_session
+from app.main import app
 from app.models import Base
 
 
@@ -22,3 +25,11 @@ def session():
     with Session(engine) as session:
         yield session
     engine.dispose()
+
+
+# Source: https://sqlmodel.tiangolo.com/tutorial/fastapi/tests/#client-fixture
+@pytest.fixture
+def client(session):
+    app.dependency_overrides[get_session] = lambda: session
+    yield TestClient(app)
+    app.dependency_overrides.clear()

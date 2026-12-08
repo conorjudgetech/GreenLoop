@@ -1,0 +1,29 @@
+from sqlalchemy import select
+
+from app.auth import check_password
+from app.models import Business
+
+BODY = {
+    "email": "aine@cafe.example",
+    "password": "harbour-lantern-42",
+    "name": "Áine's Café",
+    "area": "Stoneybatter",
+}
+
+
+def test_registering_returns_the_new_business(client):
+    response = client.post("/api/auth/register", json=BODY)
+
+    assert response.status_code == 201
+    business = response.json()["business"]
+    assert business.keys() == {"id", "email", "name", "kind", "area"}
+    assert business["name"] == "Áine's Café"
+    assert business["kind"] == "business"
+
+
+def test_the_password_is_stored_as_a_hash(client, session):
+    client.post("/api/auth/register", json=BODY)
+
+    password_hash = session.scalar(select(Business.password_hash))
+    assert password_hash != BODY["password"]
+    assert check_password(BODY["password"], password_hash)

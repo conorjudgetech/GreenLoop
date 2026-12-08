@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
+from app import account
 from app.db import get_session
 
 app = FastAPI(title="GreenLoop API")
@@ -25,3 +26,6 @@ def http_error(request: Request, exc: HTTPException) -> JSONResponse:
 def health(session: Annotated[Session, Depends(get_session)]) -> dict[str, str]:
     session.execute(text("SELECT 1"))
     return {"status": "ok"}
+
+
+app.include_router(account.router, prefix="/api")
