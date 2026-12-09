@@ -187,3 +187,26 @@ def test_a_withdrawn_listing_cannot_be_changed_or_withdrawn_again(client, signup
     client.post(f"{url}/withdraw", headers=aine.h)
     assert client.patch(url, json={"title": "X"}, headers=aine.h).status_code == 409
     assert client.post(f"{url}/withdraw", headers=aine.h).status_code == 409
+
+
+def test_others_cannot_see_a_draft(client, signup, listing):
+    item = listing(signup(), publish=False)
+    other = signup("Ringsend Upholstery", "Ringsend")
+    assert client.get(f"/api/listings/{item['id']}", headers=other.h).status_code == 404
+
+
+def test_others_can_see_a_live_listing_with_its_seller(client, signup, listing):
+    item = listing(signup())["listing"]
+    other = signup("Ringsend Upholstery", "Ringsend")
+    body = client.get(f"/api/listings/{item['id']}", headers=other.h).json()
+    assert body["seller"]["area"] == "Stoneybatter"
+
+
+def test_public_page_needs_no_sign_in_and_hides_drafts(client, signup, listing):
+    aine = signup()
+    live = listing(aine)["listing"]
+    draft = listing(aine, "4 chairs", publish=False)
+    body = client.get(f"/api/public/listings/{live['id']}").json()
+    assert body["seller"] == {"name": "Áine's Café", "area": "Stoneybatter"}
+    assert "seller_id" not in body
+    assert client.get(f"/api/public/listings/{draft['id']}").status_code == 404

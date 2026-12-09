@@ -10,7 +10,7 @@ from app.auth import current_business
 from app.config import settings
 from app.db import as_dict, get_session
 from app.deals import amount
-from app.errors import get_or_404, require
+from app.errors import ApiError, get_or_404, require
 from app.models import Business, Category, Listing, new_id, utcnow
 
 router = APIRouter()
@@ -157,3 +157,26 @@ def withdraw(
     listing.status = "withdrawn"
     session.commit()
     return listing_out(listing)
+
+
+@router.get("/listings/{listing_id}")
+def get_listing(
+    listing_id: str,
+    business: Annotated[Business, Depends(current_business)],
+    session: Annotated[Session, Depends(get_session)],
+):
+    listing = get_or_404(session, Listing, listing_id, "That listing")
+    if listing.seller_id != business.id and listing.status in ("draft", "withdrawn"):
+        raise ApiError(404, "not_found", "That listing was not found.")
+    return listing_out(listing)
+
+
+@router.get("/public/listings/{listing_id}")
+def public_listing(listing_id: str, session: Annotated[Session, Depends(get_session)]):
+    listing = get_or_404(session, Listing, listing_id, "That listing")
+    if listing.status != "live":
+        raise ApiError(404, "not_found", "That listing was not found.")
+    keys = ("id", "title", "description", "quantity", "unit", "price_cents", "photo_url")
+    out = {key: getattr(listing, key) for key in (*keys, "category", "status")}
+    out["seller"] = {"name": listing.seller.name, "area": listing.seller.area}
+    return out
