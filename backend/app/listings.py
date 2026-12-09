@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app import ai
 from app.auth import current_business
 from app.db import as_dict, get_session
+from app.errors import require
 from app.models import Business, Listing
 
 router = APIRouter()
@@ -47,6 +48,8 @@ def draft(
     session: Annotated[Session, Depends(get_session)],
     text: Annotated[str, Form(max_length=2000)] = "",
 ):
+    require(bool(text.strip()), 422, "nothing_to_draft", "Add a few words.")
     items, model = ai.draft(text.strip())
+    require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
     drafts = make_drafts(session, business, items, "text", model)
     return {"drafts": [listing_out(listing) for listing in drafts]}

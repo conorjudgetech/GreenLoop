@@ -15,3 +15,15 @@ def test_a_few_words_become_draft_listings(client, signup):
 
 def test_drafting_needs_sign_in(client):
     assert client.post("/api/listings/draft", data={"text": "cups"}).status_code == 401
+
+
+def test_draft_needs_some_words(client, signup):
+    response = client.post("/api/listings/draft", data={"text": "  "}, headers=signup().h)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "nothing_to_draft"
+
+
+def test_words_with_nothing_to_list_are_refused(client, signup):
+    response = client.post("/api/listings/draft", data={"text": "..."}, headers=signup().h)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "nothing_spotted"

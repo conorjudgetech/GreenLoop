@@ -4,3 +4,8 @@ class ApiError(Exception):
         self.status = status
         self.code = code
         self.message = message
+
+
+def require(condition: bool, status: int, code: str, message: str) -> None:
+    if not condition:
+        raise ApiError(status, code, message)
