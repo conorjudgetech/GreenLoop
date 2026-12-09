@@ -189,6 +189,28 @@ def test_a_withdrawn_listing_cannot_be_changed_or_withdrawn_again(client, signup
     assert client.post(f"{url}/withdraw", headers=aine.h).status_code == 409
 
 
+def test_browse_shows_only_others_live_listings_with_distance(client, signup, listing):
+    aine, candles = signup(), signup("Liberties Candle Co", "The Liberties")
+    listing(aine)
+    listing(aine, "4 chairs", publish=False)
+    listing(candles, "3 kg candle wax")
+    seen = client.get("/api/listings", headers=candles.h).json()
+    assert [x["title"] for x in seen] == ["Keep cups"]
+    assert seen[0]["seller"]["name"] == "Áine's Café" and 1 < seen[0]["distance_km"] < 2
+
+
+def test_browse_filters_by_words_and_category(client, signup, listing):
+    aine, candles = signup(), signup("Liberties Candle Co", "The Liberties")
+    listing(aine)
+    listing(aine, "4 chairs")
+
+    def get(query):
+        return [x["title"] for x in client.get(f"/api/listings?{query}", headers=candles.h).json()]
+
+    assert get("q=reusable") == ["Keep cups"]
+    assert get("category=furniture_equipment") == ["Chairs"]
+
+
 def test_others_cannot_see_a_draft(client, signup, listing):
     item = listing(signup(), publish=False)
     other = signup("Ringsend Upholstery", "Ringsend")

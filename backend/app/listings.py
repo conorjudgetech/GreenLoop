@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app import ai
@@ -11,7 +12,7 @@ from app.config import settings
 from app.db import as_dict, get_session
 from app.deals import amount
 from app.errors import ApiError, get_or_404, require
-from app.models import Business, Category, Listing, new_id, utcnow
+from app.models import AREAS, Business, Category, Listing, apart_km, new_id, utcnow
 
 router = APIRouter()
 PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
@@ -19,10 +20,13 @@ PHOTO_SIGNATURES = {"jpg": b"\xff\xd8\xff", "png": b"\x89PNG", "webp": b"RIFF"}
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 
 
-def listing_out(listing: Listing) -> dict:
+def listing_out(listing: Listing, viewer: Business | None = None) -> dict:
     out = as_dict(listing)
     seller = listing.seller
     out["seller"] = {"id": seller.id, "name": seller.name, "area": seller.area}
+    if viewer is not None:
+        out["distance_km"] = apart_km(viewer, seller)
+        out["seller"]["lat"], out["seller"]["lon"] = AREAS[seller.area]
     return out
 
 
@@ -159,6 +163,23 @@ def withdraw(
     return listing_out(listing)
 
 
+@router.get("/listings")
+def browse(
+    business: Annotated[Business, Depends(current_business)],
+    session: Annotated[Session, Depends(get_session)],
+    q: str = "",
+    category: str | None = None,
+):
+    query = select(Listing).where(Listing.status == "live", Listing.seller_id != business.id)
+    if q.strip():
+        pattern = f"%{q.strip()}%"
+        query = query.where(or_(Listing.title.ilike(pattern), Listing.description.ilike(pattern)))
+    if category:
+        query = query.where(Listing.category == category)
+    listings = session.scalars(query.order_by(Listing.published_at.desc()))
+    return [listing_out(x, business) for x in listings]
+
+
 @router.get("/listings/{listing_id}")
 def get_listing(
     listing_id: str,
@@ -168,7 +189,7 @@ def get_listing(
     listing = get_or_404(session, Listing, listing_id, "That listing")
     if listing.seller_id != business.id and listing.status in ("draft", "withdrawn"):
         raise ApiError(404, "not_found", "That listing was not found.")
-    return listing_out(listing)
+    return listing_out(listing, business)
 
 
 @router.get("/public/listings/{listing_id}")

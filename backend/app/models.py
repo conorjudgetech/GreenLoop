@@ -1,3 +1,4 @@
+import math
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
@@ -7,18 +8,19 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.db import UTCDateTime
 
-Area = Literal[
-    "Stoneybatter",
-    "Smithfield",
-    "The Liberties",
-    "Phibsborough",
-    "Temple Bar",
-    "Portobello",
-    "Ringsend",
-    "Drumcondra",
-    "Rathmines",
-    "Inchicore",
-]
+AREAS = {
+    "Stoneybatter": (53.3530, -6.2840),
+    "Smithfield": (53.3489, -6.2780),
+    "The Liberties": (53.3410, -6.2780),
+    "Phibsborough": (53.3600, -6.2730),
+    "Temple Bar": (53.3455, -6.2640),
+    "Portobello": (53.3320, -6.2650),
+    "Ringsend": (53.3410, -6.2270),
+    "Drumcondra": (53.3700, -6.2560),
+    "Rathmines": (53.3240, -6.2650),
+    "Inchicore": (53.3390, -6.3170),
+}
+Area = Literal[*AREAS]
 CATEGORIES = (
     "food_beverage",
     "packaging_containers",
@@ -31,6 +33,15 @@ CATEGORIES = (
     "other",
 )
 Category = Literal[*CATEGORIES]
+
+
+# Source: https://en.wikipedia.org/wiki/Haversine_formula
+def km_between(a: tuple[float, float], b: tuple[float, float]) -> float:
+    (lat1, lon1), (lat2, lon2) = a, b
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(2 * 6371 * math.asin(math.sqrt(h)), 1)
 
 
 def new_id() -> str:
@@ -55,6 +66,10 @@ class Business(Base):
     kind: Mapped[str] = mapped_column(String(20))
     area: Mapped[str] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+def apart_km(a: Business, b: Business) -> float:
+    return km_between(AREAS[a.area], AREAS[b.area])
 
 
 class Listing(Base):
