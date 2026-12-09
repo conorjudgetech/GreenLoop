@@ -2,6 +2,7 @@ import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app import ai
@@ -9,8 +10,8 @@ from app.auth import current_business
 from app.config import settings
 from app.db import as_dict, get_session
 from app.deals import amount
-from app.errors import require
-from app.models import Business, Listing, new_id
+from app.errors import get_or_404, require
+from app.models import Business, Category, Listing, new_id
 
 router = APIRouter()
 PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
@@ -23,6 +24,12 @@ def listing_out(listing: Listing) -> dict:
     seller = listing.seller
     out["seller"] = {"id": seller.id, "name": seller.name, "area": seller.area}
     return out
+
+
+def own_listing(session: Session, listing_id: str, business: Business) -> Listing:
+    listing = get_or_404(session, Listing, listing_id, "That listing")
+    require(listing.seller_id == business.id, 403, "not_yours", "That listing is not yours.")
+    return listing
 
 
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html
@@ -95,3 +102,29 @@ def draft(
     source = "photo" if photo else "text"
     drafts = make_drafts(session, business, items, source, model, photo_url, text)
     return {"drafts": [listing_out(listing) for listing in drafts]}
+
+
+class ListingChange(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=120)
+    description: str | None = Field(None, max_length=2000)
+    category: Category | None = None
+    quantity: int | None = Field(None, ge=1, le=100_000)
+    unit: str | None = Field(None, min_length=1, max_length=20)
+    price_cents: int | None = Field(None, ge=0, le=10_000_000)
+
+
+@router.patch("/listings/{listing_id}")
+def change_listing(
+    listing_id: str,
+    body: ListingChange,
+    business: Annotated[Business, Depends(current_business)],
+    session: Annotated[Session, Depends(get_session)],
+):
+    listing = own_listing(session, listing_id, business)
+    changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+    if "quantity" in changes:
+        listing.weight_kg = round(listing.weight_kg * changes["quantity"] / listing.quantity, 2)
+    for key, value in changes.items():
+        setattr(listing, key, value)
+    session.commit()
+    return listing_out(listing)

@@ -129,3 +129,37 @@ def test_draft_refuses_a_webp_whose_header_is_wrong(client, signup):
 def test_draft_refuses_photos_over_8_mb(client, signup):
     response = draft_photo(client, signup(), data=JPEG + b"\x00" * (8 * 1024 * 1024))
     assert response.json()["error"]["code"] == "photo_too_large"
+
+
+def test_owner_can_change_a_draft_and_weight_follows_quantity(client, signup):
+    aine = signup()
+    [item] = draft(client, aine, "12 keep cups")
+    body = {"title": "Blue keep cups", "quantity": 6, "price_cents": 450}
+    changed = client.patch(f"/api/listings/{item['id']}", json=body, headers=aine.h).json()
+    assert (changed["title"], changed["quantity"], changed["price_cents"]) == (
+        "Blue keep cups",
+        6,
+        450,
+    )
+    assert changed["weight_kg"] == 1.2
+
+
+def test_only_the_owner_can_change_a_listing(client, signup):
+    [item] = draft(client, signup(), "12 keep cups")
+    other = signup("Ringsend Upholstery", "Ringsend")
+    response = client.patch(f"/api/listings/{item['id']}", json={"title": "Mine"}, headers=other.h)
+    assert response.status_code == 403 and response.json()["error"]["code"] == "not_yours"
+
+
+def test_change_refuses_an_unknown_category(client, signup):
+    aine = signup()
+    [item] = draft(client, aine, "12 keep cups")
+    response = client.patch(
+        f"/api/listings/{item['id']}", json={"category": "toys"}, headers=aine.h
+    )
+    assert response.status_code == 422
+
+
+def test_changing_a_missing_listing_is_not_found(client, signup):
+    response = client.patch("/api/listings/nope", json={"title": "X"}, headers=signup().h)
+    assert response.status_code == 404

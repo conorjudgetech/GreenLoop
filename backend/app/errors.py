@@ -9,3 +9,10 @@ class ApiError(Exception):
 def require(condition: bool, status: int, code: str, message: str) -> None:
     if not condition:
         raise ApiError(status, code, message)
+
+
+def get_or_404(session, model, item_id: str, what: str):
+    item = session.get(model, item_id)
+    if item is None:
+        raise ApiError(404, "not_found", f"{what} was not found.")
+    return item
