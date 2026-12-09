@@ -12,6 +12,8 @@ KNOWN = [
         "Keep cups",
         "packaging_containers",
         0.2,
+        400,
+        600,
         "Reusable keep cups, clean and ready to use.",
     ),
     (
@@ -19,6 +21,8 @@ KNOWN = [
         "Cardboard boxes",
         "packaging_containers",
         0.3,
+        0,
+        40,
         "Flat-packed cardboard boxes.",
     ),
     (
@@ -26,6 +30,8 @@ KNOWN = [
         "Serving boards",
         "furniture_equipment",
         1.0,
+        800,
+        1200,
         "Oak and ash offcuts, with small knots and uneven edges.",
     ),
     (
@@ -33,6 +39,8 @@ KNOWN = [
         "Serving boards",
         "furniture_equipment",
         1.0,
+        400,
+        600,
         "Wooden serving boards with light marks from use.",
     ),
     (
@@ -40,6 +48,8 @@ KNOWN = [
         "Glass jars",
         "packaging_containers",
         0.25,
+        12,
+        21,
         "Clean glass jars, about 200 to 300 ml, lids included.",
     ),
     (
@@ -47,6 +57,8 @@ KNOWN = [
         "Spent coffee grounds",
         "horticulture_organic",
         1,
+        0,
+        0,
         "Spent coffee grounds from today's service, bagged.",
     ),
     (
@@ -54,6 +66,8 @@ KNOWN = [
         "Bread",
         "food_beverage",
         0.5,
+        0,
+        150,
         "Today's bread, baked this morning.",
     ),
     (
@@ -61,14 +75,18 @@ KNOWN = [
         "Pastries",
         "food_beverage",
         0.1,
+        0,
+        120,
         "Today's pastries, baked this morning.",
     ),
-    (("milk", "juice", "cordial"), "Drinks", "food_beverage", 1, "Sealed and in date."),
+    (("milk", "juice", "cordial"), "Drinks", "food_beverage", 1, 50, 150, "Sealed and in date."),
     (
         ("sack", "hessian"),
         "Hessian coffee sacks",
         "textiles",
         0.5,
+        100,
+        200,
         "Empty hessian sacks from green coffee beans.",
     ),
     (
@@ -76,23 +94,29 @@ KNOWN = [
         "Fabric offcuts",
         "textiles",
         0.3,
+        100,
+        200,
         "Clean fabric offcuts in mixed sizes.",
     ),
-    (("chair", "stool"), "Chairs", "furniture_equipment", 5, "Sturdy, some wear."),
-    (("table",), "Tables", "furniture_equipment", 15, "Sturdy, some wear."),
+    (("chair", "stool"), "Chairs", "furniture_equipment", 5, 1000, 2500, "Sturdy, some wear."),
+    (("table",), "Tables", "furniture_equipment", 15, 2000, 5000, "Sturdy, some wear."),
     (
         ("pallet",),
         "Broken pallets",
         "raw_materials",
         12,
+        200,
+        400,
         "Broken pallets. The timber is dry and sound.",
     ),
-    (("crate",), "Wooden crates", "raw_materials", 3, "Solid wooden crates."),
+    (("crate",), "Wooden crates", "raw_materials", 3, 200, 500, "Solid wooden crates."),
     (
         ("mug", "plate", "bowl"),
         "Crockery",
         "furniture_equipment",
         0.4,
+        100,
+        300,
         "Café crockery, some with small chips.",
     ),
     (
@@ -100,6 +124,8 @@ KNOWN = [
         "Office supplies",
         "office_supplies",
         0.5,
+        50,
+        200,
         "Unused office supplies.",
     ),
     (
@@ -107,6 +133,8 @@ KNOWN = [
         "Electronics",
         "electronics",
         1.5,
+        500,
+        3000,
         "Working, wiped and tested.",
     ),
     (
@@ -114,6 +142,8 @@ KNOWN = [
         "Spent mushroom compost",
         "horticulture_organic",
         1,
+        0,
+        0,
         "Spent compost from mushroom growing, bagged. Good for beds and borders.",
     ),
     (
@@ -121,9 +151,11 @@ KNOWN = [
         "Plants and compost",
         "horticulture_organic",
         1,
+        0,
+        300,
         "Healthy plants and garden material.",
     ),
-    (("wax", "candle"), "Candle wax", "raw_materials", 1, "Clean wax offcuts."),
+    (("wax", "candle"), "Candle wax", "raw_materials", 1, 200, 400, "Clean wax offcuts."),
 ]
 NUMBER_WORDS = {
     "a": 1,
@@ -201,7 +233,7 @@ def parse_item(chunk: str) -> Item | None:
             unit=unit,
             weight_kg=0.5 * max(quantity, 1),
         )
-    _, title, category, kg_each, description = entry
+    _, title, category, kg_each, _, _, description = entry
     weight = quantity if unit in ("kg", "litres") else round(kg_each * quantity, 2)
     return Item(
         title=title,
@@ -220,3 +252,12 @@ def simulated_draft(text: str) -> list[Item]:
 
 def draft(text: str) -> tuple[list[Item], str]:
     return simulated_draft(text), SIMULATED
+
+
+def known_price(item: Item) -> tuple[int, int]:
+    entry = known(f"{item.title} {item.description}")
+    return (entry[4], entry[5]) if entry else (100, 300)
+
+
+def round_50(cents: float) -> int:
+    return int(cents / 50 + 0.5) * 50

@@ -56,3 +56,12 @@ def test_more_everyday_items_are_known():
 
 def test_spent_compost_is_not_mistaken_for_garden_compost():
     assert ai.simulated_draft("2 bags of spent compost")[0].title == "Spent mushroom compost"
+
+
+def test_price_comes_from_the_known_items_or_a_default():
+    assert ai.known_price(ai.simulated_draft("keep cups")[0]) == (400, 600)
+    assert ai.known_price(ai.simulated_draft("gnomes")[0]) == (100, 300)
+
+
+def test_round_50_rounds_half_up():
+    assert [ai.round_50(x) for x in (0, 24, 25, 450, 495, 5400.0)] == [0, 0, 50, 450, 500, 5400]
