@@ -65,3 +65,20 @@ def test_price_comes_from_the_known_items_or_a_default():
 
 def test_round_50_rounds_half_up():
     assert [ai.round_50(x) for x in (0, 24, 25, 450, 495, 5400.0)] == [0, 0, 50, 450, 500, 5400]
+
+
+def test_shelf_photo_gives_the_three_concept_items():
+    items = ai.simulated_draft("", "shelf.jpg")
+    assert [(i.title, i.quantity) for i in items] == [
+        ("Keep cups", 12),
+        ("Serving boards", 2),
+        ("Glass jars", 30),
+    ]
+
+
+def test_demo_photo_name_also_gives_the_three_items():
+    assert len(ai.simulated_draft("", "greenloop-demo-photo.png")) == 3
+
+
+def test_a_photo_name_describes_the_item_when_no_text_is_given():
+    assert ai.simulated_draft("", "old-chairs_2024.jpg")[0].title == "Chairs"

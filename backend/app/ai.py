@@ -203,6 +203,7 @@ ASKED_PRICE = re.compile(
     rf"(?:\b(?:at|for)\s+)?(?:€\s*{AMOUNT}|{AMOUNT}\s*(?:€|euros?\b){AFTER_EUROS})"
     rf"(?:(?P<each>{EACH})|{FOR_ALL})?"
 )
+DEMO_PHOTO_TEXT = "12 keep cups, 2 serving boards, about 30 glass jars"
 FREE_PATTERN = re.compile(
     r"^free\b(?![\s-]*(?:range|of|from)\b)|(?:[,;.]\s*|\bfor\s+)free\b(?=\s*(?:$|[,;.!]|to\b))"
 )
@@ -258,14 +259,19 @@ def parse_item(chunk: str) -> Item | None:
     )
 
 
-def simulated_draft(text: str) -> list[Item]:
+def simulated_draft(text: str, filename: str = "") -> list[Item]:
+    name = filename.lower()
+    if not text and ("shelf" in name or "demo" in name):
+        text = DEMO_PHOTO_TEXT
+    elif not text:
+        text = re.sub(r"\.[a-z0-9]+$|[-_]+|\d{3,}", " ", name).strip() or "item from photo"
     text = ASKED_PRICE.sub(" ", FREE_PATTERN.sub(" ", text.lower()))
     chunks = re.split(r",|;|\n|\band\b|\bplus\b", text)
     return [item for chunk in chunks if (item := parse_item(chunk))][:10]
 
 
-def draft(text: str) -> tuple[list[Item], str]:
-    return simulated_draft(text), SIMULATED
+def draft(text: str, filename: str = "") -> tuple[list[Item], str]:
+    return simulated_draft(text, filename), SIMULATED
 
 
 def known_price(item: Item) -> tuple[int, int]:

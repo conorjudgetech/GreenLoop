@@ -1,5 +1,7 @@
 import pytest
 
+from tests.conftest import JPEG
+
 
 def test_a_few_words_become_draft_listings(client, signup):
     aine = signup()
@@ -20,7 +22,7 @@ def test_drafting_needs_sign_in(client):
     assert client.post("/api/listings/draft", data={"text": "cups"}).status_code == 401
 
 
-def test_draft_needs_some_words(client, signup):
+def test_draft_needs_a_photo_or_text(client, signup):
     response = client.post("/api/listings/draft", data={"text": "  "}, headers=signup().h)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "nothing_to_draft"
@@ -87,3 +89,28 @@ def test_words_that_do_not_plainly_price_each_one_leave_the_suggested_price(
 ):
     made = draft(client, signup(), text)
     assert (len(made), made[0]["price_cents"]) == (count, price)
+
+
+def draft_photo(client, party, name="shelf.jpg", data=JPEG, kind="image/jpeg"):
+    files = {"photo": (name, data, kind)}
+    return client.post("/api/listings/draft", files=files, headers=party.h)
+
+
+def test_shelf_photo_gives_three_drafts_at_the_concept_prices(client, signup):
+    drafts = draft_photo(client, signup()).json()["drafts"]
+    assert [(d["title"], d["quantity"], d["unit"], d["price_cents"]) for d in drafts] == [
+        ("Keep cups", 12, "pieces", 500),
+        ("Serving boards", 2, "pieces", 500),
+        ("Glass jars", 1, "lot", 500),
+    ]
+    assert all(d["status"] == "draft" and d["source"] == "photo" for d in drafts)
+
+
+def test_uploaded_photo_is_served(client, signup):
+    url = draft_photo(client, signup()).json()["drafts"][0]["photo_url"]
+    assert url.startswith("/api/uploads/") and client.get(url).content == JPEG
+
+
+def test_draft_refuses_other_file_types(client, signup):
+    response = draft_photo(client, signup(), "notes.pdf", b"%PDF-1.4", "application/pdf")
+    assert response.json()["error"]["code"] == "bad_photo"

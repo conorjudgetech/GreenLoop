@@ -71,6 +71,7 @@ class Listing(Base):
     price_cents: Mapped[int] = mapped_column(default=0, server_default="0")
     suggested_low_cents: Mapped[int] = mapped_column(default=0, server_default="0")
     suggested_high_cents: Mapped[int] = mapped_column(default=0, server_default="0")
+    photo_url: Mapped[str | None] = mapped_column(String(255))
     source: Mapped[str] = mapped_column(String(20), default="text")
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     ai_model: Mapped[str] = mapped_column(String(60), default="")

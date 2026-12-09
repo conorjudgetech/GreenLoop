@@ -1,16 +1,19 @@
+import os
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
 from app import ai
 from app.auth import current_business
+from app.config import settings
 from app.db import as_dict, get_session
 from app.deals import amount
 from app.errors import require
-from app.models import Business, Listing
+from app.models import Business, Listing, new_id
 
 router = APIRouter()
+PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 
 
 def listing_out(listing: Listing) -> dict:
@@ -20,12 +23,23 @@ def listing_out(listing: Listing) -> dict:
     return out
 
 
+# Source: https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html
+def save_photo(photo: UploadFile) -> str:
+    extension = PHOTO_TYPES.get(photo.content_type or "")
+    require(extension is not None, 422, "bad_photo", "Use a JPEG, PNG or WebP photo.")
+    name = f"{new_id()}.{extension}"
+    with open(os.path.join(settings.upload_dir, name), "wb") as out:
+        out.write(photo.file.read())
+    return f"/api/uploads/{name}"
+
+
 def make_drafts(
     session: Session,
     seller: Business,
     items: list[ai.Item],
     source: str,
     model: str,
+    photo_url: str | None = None,
     said: str = "",
 ) -> list[Listing]:
     drafts = []
@@ -38,6 +52,7 @@ def make_drafts(
             quantity=item.quantity,
             unit=item.unit,
             weight_kg=item.weight_kg,
+            photo_url=photo_url,
             source=source,
             ai_model=model,
             prompt_version=ai.PROMPT_VERSION,
@@ -61,10 +76,13 @@ def make_drafts(
 def draft(
     business: Annotated[Business, Depends(current_business)],
     session: Annotated[Session, Depends(get_session)],
+    photo: Annotated[UploadFile | None, File()] = None,
     text: Annotated[str, Form(max_length=2000)] = "",
 ):
-    require(bool(text.strip()), 422, "nothing_to_draft", "Add a few words.")
-    items, model = ai.draft(text.strip())
+    require(bool(photo or text.strip()), 422, "nothing_to_draft", "Add a photo or a line of text.")
+    photo_url = save_photo(photo) if photo else None
+    items, model = ai.draft(text.strip(), (photo.filename or "") if photo else "")
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
-    drafts = make_drafts(session, business, items, "text", model, text)
+    source = "photo" if photo else "text"
+    drafts = make_drafts(session, business, items, source, model, photo_url, text)
     return {"drafts": [listing_out(listing) for listing in drafts]}

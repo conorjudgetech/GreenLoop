@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
     bcrypt_rounds: int = 12
     jwt_secret: str = DEV_JWT_SECRET
+    upload_dir: str = "uploads"
 
     # Source: https://www.rfc-editor.org/rfc/rfc7518#section-3.2
     @model_validator(mode="after")

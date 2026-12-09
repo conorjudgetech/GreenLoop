@@ -57,3 +57,6 @@ def signup(client):
         return SimpleNamespace(h=headers, **response.json()["business"])
 
     return make
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
