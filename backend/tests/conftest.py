@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -39,3 +41,19 @@ def client(session):
     app.dependency_overrides[get_session] = lambda: session
     yield TestClient(app)
     app.dependency_overrides.clear()
+
+
+PASSWORD = "harbour-lantern-42"
+
+
+@pytest.fixture
+def signup(client):
+    def make(name="Áine's Café", area="Stoneybatter", kind="business"):
+        email = "".join(c for c in name.lower() if c.isalnum()) + "@test.example"
+        body = {"email": email, "password": PASSWORD, "name": name, "kind": kind, "area": area}
+        response = client.post("/api/auth/register", json=body)
+        assert response.status_code == 201, response.text
+        headers = {"Authorization": f"Bearer {response.json()['token']}"}
+        return SimpleNamespace(h=headers, **response.json()["business"])
+
+    return make

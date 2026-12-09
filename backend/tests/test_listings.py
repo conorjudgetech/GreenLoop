@@ -1,0 +1,17 @@
+def test_a_few_words_become_draft_listings(client, signup):
+    aine = signup()
+    text = "12 keep cups and 5 kg coffee grounds"
+    response = client.post("/api/listings/draft", data={"text": text}, headers=aine.h)
+
+    assert response.status_code == 201
+    drafts = response.json()["drafts"]
+    assert [(d["title"], d["quantity"], d["status"], d["source"]) for d in drafts] == [
+        ("Keep cups", 12, "draft", "text"),
+        ("Spent coffee grounds", 5, "draft", "text"),
+    ]
+    assert drafts[0]["seller"] == {"id": aine.id, "name": "Áine's Café", "area": "Stoneybatter"}
+    assert drafts[0]["ai_model"] == "simulated"
+
+
+def test_drafting_needs_sign_in(client):
+    assert client.post("/api/listings/draft", data={"text": "cups"}).status_code == 401

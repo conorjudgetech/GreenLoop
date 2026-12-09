@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from datetime import UTC
+from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -25,3 +25,11 @@ class UTCDateTime(TypeDecorator):
 
     def process_result_value(self, value, dialect):
         return value.replace(tzinfo=UTC) if value else value
+
+
+def as_dict(row) -> dict:
+    out = {}
+    for column in row.__table__.columns:
+        value = getattr(row, column.key)
+        out[column.key] = value.isoformat() if isinstance(value, datetime) else value
+    return out

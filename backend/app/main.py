@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
-from app import account
+from app import account, listings
 from app.db import get_session
 from app.errors import ApiError
 
@@ -46,3 +46,4 @@ def health(session: Annotated[Session, Depends(get_session)]) -> dict[str, str]:
 
 
 app.include_router(account.router, prefix="/api")
+app.include_router(listings.router, prefix="/api")

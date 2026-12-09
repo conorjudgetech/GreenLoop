@@ -4,6 +4,8 @@ from pydantic import BaseModel, Field
 
 from app.models import Category
 
+SIMULATED = "simulated"
+PROMPT_VERSION = "lean-1"
 KNOWN = [
     (
         ("keepcup", "keep cup", "reusable cup"),
@@ -214,3 +216,7 @@ def parse_item(chunk: str) -> Item | None:
 def simulated_draft(text: str) -> list[Item]:
     chunks = re.split(r",|;|\n|\band\b|\bplus\b", text.lower())
     return [item for chunk in chunks if (item := parse_item(chunk))][:10]
+
+
+def draft(text: str) -> tuple[list[Item], str]:
+    return simulated_draft(text), SIMULATED
