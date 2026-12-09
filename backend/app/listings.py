@@ -21,7 +21,12 @@ def listing_out(listing: Listing) -> dict:
 
 
 def make_drafts(
-    session: Session, seller: Business, items: list[ai.Item], source: str, model: str
+    session: Session,
+    seller: Business,
+    items: list[ai.Item],
+    source: str,
+    model: str,
+    said: str = "",
 ) -> list[Listing]:
     drafts = []
     for item in items:
@@ -37,14 +42,15 @@ def make_drafts(
             ai_model=model,
             prompt_version=ai.PROMPT_VERSION,
         )
-        low, high = ai.known_price(item)
+        stated = ai.stated_price(said, item.quantity) if len(items) == 1 else None
+        low, high = (stated, stated) if stated is not None else ai.known_price(item)
         if 0 < (low + high) / 2 < 100 and listing.quantity > 1:
             low, high = low * listing.quantity, high * listing.quantity
             counted = amount(listing.quantity, listing)
             listing.description = f"About {counted}. {listing.description}".strip()
             listing.quantity, listing.unit = 1, "lot"
         listing.suggested_low_cents, listing.suggested_high_cents = low, high
-        listing.price_cents = ai.round_50((low + high) / 2)
+        listing.price_cents = low if stated is not None else ai.round_50((low + high) / 2)
         session.add(listing)
         drafts.append(listing)
     session.commit()
@@ -60,5 +66,5 @@ def draft(
     require(bool(text.strip()), 422, "nothing_to_draft", "Add a few words.")
     items, model = ai.draft(text.strip())
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
-    drafts = make_drafts(session, business, items, "text", model)
+    drafts = make_drafts(session, business, items, "text", model, text)
     return {"drafts": [listing_out(listing) for listing in drafts]}

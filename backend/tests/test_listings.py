@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_a_few_words_become_draft_listings(client, signup):
     aine = signup()
     text = "12 keep cups and 5 kg coffee grounds"
@@ -50,3 +53,37 @@ def test_a_lot_keeps_the_unit_in_its_description(client, signup):
         "/api/listings/draft", data={"text": "3 bags of jars"}, headers=signup().h
     )
     assert response.json()["drafts"][0]["description"].startswith("About 3 bags glass jars.")
+
+
+def draft(client, party, text):
+    return client.post("/api/listings/draft", data={"text": text}, headers=party.h).json()["drafts"]
+
+
+def test_a_price_in_the_owners_words_is_the_listing_price(client, signup):
+    [item] = draft(client, signup(), "6 broken pallets, €3.20 each")
+    assert (item["title"], item["quantity"], item["price_cents"]) == ("Broken pallets", 6, 320)
+
+
+@pytest.mark.parametrize(
+    "text", ["8 chairs, free", "8 chairs for free", "8 chairs, free to collect"]
+)
+def test_the_word_free_makes_the_listing_free_and_is_not_an_item(client, signup, text):
+    [item] = draft(client, signup(), text)
+    assert (item["title"], item["quantity"], item["price_cents"]) == ("Chairs", 8, 0)
+
+
+@pytest.mark.parametrize(
+    ("text", "count", "price"),
+    [
+        ("6 broken pallets for €18", 1, 300),
+        ("6 broken pallets, 2 chairs, €5 each", 2, 300),
+        ("20 free-range eggs", 1, 200),
+        ("8 chairs free of marks", 1, 1750),
+        ("10 chairs, €50 for the lot", 1, 1750),
+    ],
+)
+def test_words_that_do_not_plainly_price_each_one_leave_the_suggested_price(
+    client, signup, text, count, price
+):
+    made = draft(client, signup(), text)
+    assert (len(made), made[0]["price_cents"]) == (count, price)

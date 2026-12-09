@@ -195,6 +195,19 @@ ITEM_PATTERN = re.compile(
 )
 
 
+AMOUNT = r"(\d+(?:[.,]\d{1,2})?)"
+EACH = r"\s*(?:each|apiece|a piece|per\s+\w+)"
+FOR_ALL = r"\s*(?:for\s+)?(?:the\s+lot|all|everything|in\s+total|altogether)\b"
+AFTER_EUROS = r"(?=\s*(?:$|[,;.!]|each|apiece|a piece|per\b|for\b|in\b|altogether))"
+ASKED_PRICE = re.compile(
+    rf"(?:\b(?:at|for)\s+)?(?:€\s*{AMOUNT}|{AMOUNT}\s*(?:€|euros?\b){AFTER_EUROS})"
+    rf"(?:(?P<each>{EACH})|{FOR_ALL})?"
+)
+FREE_PATTERN = re.compile(
+    r"^free\b(?![\s-]*(?:range|of|from)\b)|(?:[,;.]\s*|\bfor\s+)free\b(?=\s*(?:$|[,;.!]|to\b))"
+)
+
+
 class Item(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     description: str = Field("", max_length=500)
@@ -246,7 +259,8 @@ def parse_item(chunk: str) -> Item | None:
 
 
 def simulated_draft(text: str) -> list[Item]:
-    chunks = re.split(r",|;|\n|\band\b|\bplus\b", text.lower())
+    text = ASKED_PRICE.sub(" ", FREE_PATTERN.sub(" ", text.lower()))
+    chunks = re.split(r",|;|\n|\band\b|\bplus\b", text)
     return [item for chunk in chunks if (item := parse_item(chunk))][:10]
 
 
@@ -261,3 +275,17 @@ def known_price(item: Item) -> tuple[int, int]:
 
 def round_50(cents: float) -> int:
     return int(cents / 50 + 0.5) * 50
+
+
+def cents_of(priced: re.Match) -> int:
+    return round(float((priced.group(1) or priced.group(2)).replace(",", ".")) * 100)
+
+
+def stated_price(text: str, quantity: int) -> int | None:
+    lowered = text.lower().strip()
+    if FREE_PATTERN.search(lowered):
+        return 0
+    priced = ASKED_PRICE.search(lowered)
+    if priced and (quantity == 1 or priced.group("each")):
+        return cents_of(priced)
+    return None
