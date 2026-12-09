@@ -114,3 +114,18 @@ def test_uploaded_photo_is_served(client, signup):
 def test_draft_refuses_other_file_types(client, signup):
     response = draft_photo(client, signup(), "notes.pdf", b"%PDF-1.4", "application/pdf")
     assert response.json()["error"]["code"] == "bad_photo"
+
+
+def test_draft_refuses_a_file_that_is_not_really_a_photo(client, signup):
+    response = draft_photo(client, signup(), "shelf.png", b"<html>hi</html>", "image/png")
+    assert response.status_code == 422 and response.json()["error"]["code"] == "bad_photo"
+
+
+def test_draft_refuses_a_webp_whose_header_is_wrong(client, signup):
+    response = draft_photo(client, signup(), "shelf.webp", b"RIFF0000WAVE", "image/webp")
+    assert response.json()["error"]["code"] == "bad_photo"
+
+
+def test_draft_refuses_photos_over_8_mb(client, signup):
+    response = draft_photo(client, signup(), data=JPEG + b"\x00" * (8 * 1024 * 1024))
+    assert response.json()["error"]["code"] == "photo_too_large"

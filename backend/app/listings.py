@@ -14,6 +14,8 @@ from app.models import Business, Listing, new_id
 
 router = APIRouter()
 PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+PHOTO_SIGNATURES = {"jpg": b"\xff\xd8\xff", "png": b"\x89PNG", "webp": b"RIFF"}
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
 
 
 def listing_out(listing: Listing) -> dict:
@@ -27,9 +29,16 @@ def listing_out(listing: Listing) -> dict:
 def save_photo(photo: UploadFile) -> str:
     extension = PHOTO_TYPES.get(photo.content_type or "")
     require(extension is not None, 422, "bad_photo", "Use a JPEG, PNG or WebP photo.")
+    data = photo.file.read(MAX_PHOTO_BYTES + 1)
+    require(len(data) <= MAX_PHOTO_BYTES, 422, "photo_too_large", "Use a photo under 8 MB.")
+    signature_ok = data.startswith(PHOTO_SIGNATURES[extension])
+    # Source: https://developers.google.com/speed/webp/docs/riff_container
+    if extension == "webp":
+        signature_ok = signature_ok and data[8:12] == b"WEBP"
+    require(signature_ok, 422, "bad_photo", "That file is not a readable photo.")
     name = f"{new_id()}.{extension}"
     with open(os.path.join(settings.upload_dir, name), "wb") as out:
-        out.write(photo.file.read())
+        out.write(data)
     return f"/api/uploads/{name}"
 
 
