@@ -1,7 +1,7 @@
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from app.models import Business
+from app.models import Business, Listing
 
 
 def cafe():
@@ -30,3 +30,15 @@ def test_two_businesses_cannot_share_an_email(session):
 
     with pytest.raises(IntegrityError):
         session.commit()
+
+
+def test_a_listing_starts_as_a_draft_with_its_seller_and_a_utc_time(session):
+    listing = Listing(
+        seller=cafe(), title="Keep cups", category="packaging_containers", quantity=12
+    )
+    session.add(listing)
+    session.commit()
+    session.expire_all()
+
+    assert (listing.status, listing.seller.name) == ("draft", "Áine's Café")
+    assert listing.created_at.utcoffset().total_seconds() == 0

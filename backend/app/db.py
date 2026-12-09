@@ -1,7 +1,9 @@
 from collections.abc import Iterator
+from datetime import UTC
 
-from sqlalchemy import create_engine
+from sqlalchemy import DateTime, create_engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.types import TypeDecorator
 
 from app.config import settings
 
@@ -12,3 +14,14 @@ SessionLocal = sessionmaker(engine)
 def get_session() -> Iterator[Session]:
     with SessionLocal() as session:
         yield session
+
+
+class UTCDateTime(TypeDecorator):
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return value.astimezone(UTC).replace(tzinfo=None) if value else value
+
+    def process_result_value(self, value, dialect):
+        return value.replace(tzinfo=UTC) if value else value

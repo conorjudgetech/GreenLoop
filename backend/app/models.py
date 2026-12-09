@@ -2,8 +2,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import String
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from app.db import UTCDateTime
 
 Area = Literal[
     "Stoneybatter",
@@ -53,3 +55,22 @@ class Business(Base):
     kind: Mapped[str] = mapped_column(String(20))
     area: Mapped[str] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Listing(Base):
+    __tablename__ = "listings"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    seller_id: Mapped[str] = mapped_column(String(36), ForeignKey("businesses.id"), index=True)
+    title: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(40))
+    quantity: Mapped[int]
+    unit: Mapped[str] = mapped_column(String(20), default="pieces")
+    weight_kg: Mapped[float] = mapped_column(default=0)
+    source: Mapped[str] = mapped_column(String(20), default="text")
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    ai_model: Mapped[str] = mapped_column(String(60), default="")
+    prompt_version: Mapped[str] = mapped_column(String(20), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    seller: Mapped[Business] = relationship(lazy="joined")
