@@ -34,3 +34,19 @@ def test_draft_price_is_the_middle_of_the_range_rounded_to_50_cents(client, sign
     item = response.json()["drafts"][0]
     assert (item["suggested_low_cents"], item["suggested_high_cents"]) == (1000, 2500)
     assert item["price_cents"] == 1750
+
+
+def test_cheap_items_become_one_lot(client, signup):
+    response = client.post(
+        "/api/listings/draft", data={"text": "30 glass jars"}, headers=signup().h
+    )
+    item = response.json()["drafts"][0]
+    assert (item["quantity"], item["unit"], item["price_cents"]) == (1, "lot", 500)
+    assert item["description"].startswith("About 30 glass jars. Clean glass jars")
+
+
+def test_a_lot_keeps_the_unit_in_its_description(client, signup):
+    response = client.post(
+        "/api/listings/draft", data={"text": "3 bags of jars"}, headers=signup().h
+    )
+    assert response.json()["drafts"][0]["description"].startswith("About 3 bags glass jars.")

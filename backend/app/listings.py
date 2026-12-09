@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app import ai
 from app.auth import current_business
 from app.db import as_dict, get_session
+from app.deals import amount
 from app.errors import require
 from app.models import Business, Listing
 
@@ -37,6 +38,11 @@ def make_drafts(
             prompt_version=ai.PROMPT_VERSION,
         )
         low, high = ai.known_price(item)
+        if 0 < (low + high) / 2 < 100 and listing.quantity > 1:
+            low, high = low * listing.quantity, high * listing.quantity
+            counted = amount(listing.quantity, listing)
+            listing.description = f"About {counted}. {listing.description}".strip()
+            listing.quantity, listing.unit = 1, "lot"
         listing.suggested_low_cents, listing.suggested_high_cents = low, high
         listing.price_cents = ai.round_50((low + high) / 2)
         session.add(listing)
