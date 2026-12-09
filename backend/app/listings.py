@@ -11,7 +11,7 @@ from app.config import settings
 from app.db import as_dict, get_session
 from app.deals import amount
 from app.errors import get_or_404, require
-from app.models import Business, Category, Listing, new_id
+from app.models import Business, Category, Listing, new_id, utcnow
 
 router = APIRouter()
 PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
@@ -121,10 +121,39 @@ def change_listing(
     session: Annotated[Session, Depends(get_session)],
 ):
     listing = own_listing(session, listing_id, business)
+    editable = listing.status in ("draft", "live")
+    require(editable, 409, "not_editable", "Only a draft or live listing can change.")
     changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     if "quantity" in changes:
         listing.weight_kg = round(listing.weight_kg * changes["quantity"] / listing.quantity, 2)
     for key, value in changes.items():
         setattr(listing, key, value)
+    session.commit()
+    return listing_out(listing)
+
+
+@router.post("/listings/{listing_id}/publish")
+def publish(
+    listing_id: str,
+    business: Annotated[Business, Depends(current_business)],
+    session: Annotated[Session, Depends(get_session)],
+):
+    listing = own_listing(session, listing_id, business)
+    require(listing.status == "draft", 409, "not_draft", "This listing is already published.")
+    listing.status, listing.published_at = "live", utcnow()
+    session.commit()
+    return {"listing": listing_out(listing)}
+
+
+@router.post("/listings/{listing_id}/withdraw")
+def withdraw(
+    listing_id: str,
+    business: Annotated[Business, Depends(current_business)],
+    session: Annotated[Session, Depends(get_session)],
+):
+    listing = own_listing(session, listing_id, business)
+    allowed = listing.status in ("draft", "live")
+    require(allowed, 409, "cannot_withdraw", "This listing can no longer be withdrawn.")
+    listing.status = "withdrawn"
     session.commit()
     return listing_out(listing)

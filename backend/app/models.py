@@ -77,4 +77,5 @@ class Listing(Base):
     ai_model: Mapped[str] = mapped_column(String(60), default="")
     prompt_version: Mapped[str] = mapped_column(String(20), default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     seller: Mapped[Business] = relationship(lazy="joined")

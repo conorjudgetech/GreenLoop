@@ -163,3 +163,27 @@ def test_change_refuses_an_unknown_category(client, signup):
 def test_changing_a_missing_listing_is_not_found(client, signup):
     response = client.patch("/api/listings/nope", json={"title": "X"}, headers=signup().h)
     assert response.status_code == 404
+
+
+def test_publish_makes_a_draft_live_once(client, signup, listing):
+    aine = signup()
+    published = listing(aine)["listing"]
+    assert published["status"] == "live" and published["published_at"]
+    response = client.post(f"/api/listings/{published['id']}/publish", headers=aine.h)
+    assert response.status_code == 409 and response.json()["error"]["code"] == "not_draft"
+
+
+def test_withdraw_takes_a_live_listing_down(client, signup, listing):
+    aine = signup()
+    item = listing(aine)["listing"]
+    body = client.post(f"/api/listings/{item['id']}/withdraw", headers=aine.h).json()
+    assert body["status"] == "withdrawn"
+
+
+def test_a_withdrawn_listing_cannot_be_changed_or_withdrawn_again(client, signup, listing):
+    aine = signup()
+    item = listing(aine, publish=False)
+    url = f"/api/listings/{item['id']}"
+    client.post(f"{url}/withdraw", headers=aine.h)
+    assert client.patch(url, json={"title": "X"}, headers=aine.h).status_code == 409
+    assert client.post(f"{url}/withdraw", headers=aine.h).status_code == 409
