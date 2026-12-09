@@ -4,6 +4,50 @@ from pydantic import BaseModel, Field
 
 from app.models import Category
 
+KNOWN = [
+    (
+        ("keepcup", "keep cup", "reusable cup"),
+        "Keep cups",
+        "packaging_containers",
+        0.2,
+        "Reusable keep cups, clean and ready to use.",
+    ),
+    (
+        ("cardboard", "box"),
+        "Cardboard boxes",
+        "packaging_containers",
+        0.3,
+        "Flat-packed cardboard boxes.",
+    ),
+    (
+        ("boards (seconds", "boards, seconds", "oak and ash offcuts"),
+        "Serving boards",
+        "furniture_equipment",
+        1.0,
+        "Oak and ash offcuts, with small knots and uneven edges.",
+    ),
+    (
+        ("board",),
+        "Serving boards",
+        "furniture_equipment",
+        1.0,
+        "Wooden serving boards with light marks from use.",
+    ),
+    (
+        ("jar",),
+        "Glass jars",
+        "packaging_containers",
+        0.25,
+        "Clean glass jars, about 200 to 300 ml, lids included.",
+    ),
+    (
+        ("coffee ground", "grounds"),
+        "Spent coffee grounds",
+        "horticulture_organic",
+        1,
+        "Spent coffee grounds from today's service, bagged.",
+    ),
+]
 NUMBER_WORDS = {
     "a": 1,
     "an": 1,
@@ -44,10 +88,19 @@ ITEM_PATTERN = re.compile(
 
 class Item(BaseModel):
     title: str = Field(min_length=1, max_length=120)
+    description: str = Field("", max_length=500)
     category: Category
     quantity: int = Field(ge=1, le=100_000)
     unit: str = Field("pieces", min_length=1, max_length=20)
     weight_kg: float = Field(ge=0, le=100_000)
+
+
+def known(text: str):
+    lowered = text.lower()
+    for entry in KNOWN:
+        if any(stem in lowered for stem in entry[0]):
+            return entry
+    return None
 
 
 def parse_item(chunk: str) -> Item | None:
@@ -60,14 +113,26 @@ def parse_item(chunk: str) -> Item | None:
     if not rest.strip():
         return None
     quantity = int(number) if number and number.isdigit() else NUMBER_WORDS.get(number or "", 1)
+    entry = known(rest)
     unit = UNITS.get(unit or "", "pieces")
-    title = rest.strip(" .").capitalize()[:120]
+    if entry is None:
+        title = rest.strip(" .").capitalize()[:120]
+        return Item(
+            title=title,
+            category="other",
+            quantity=max(quantity, 1),
+            unit=unit,
+            weight_kg=0.5 * max(quantity, 1),
+        )
+    _, title, category, kg_each, description = entry
+    weight = quantity if unit in ("kg", "litres") else round(kg_each * quantity, 2)
     return Item(
         title=title,
-        category="other",
+        description=description,
+        category=category,
         quantity=max(quantity, 1),
         unit=unit,
-        weight_kg=0.5 * max(quantity, 1),
+        weight_kg=weight,
     )
 
 

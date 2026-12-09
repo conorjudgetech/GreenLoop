@@ -32,3 +32,15 @@ def test_a_unit_comes_before_the_item():
         ("Sand", 2, "bags"),
         ("Some string", 1, "pieces"),
     ]
+
+
+def test_text_with_several_items_gives_one_draft_each():
+    items = ai.simulated_draft("12 keep cups and 5 kg coffee grounds")
+    assert [(i.category, i.unit, i.weight_kg) for i in items] == [
+        ("packaging_containers", "pieces", 2.4),
+        ("horticulture_organic", "kg", 5),
+    ]
+
+
+def test_cardboard_is_not_mistaken_for_serving_boards():
+    assert ai.simulated_draft("40 cardboard boxes")[0].title == "Cardboard boxes"
