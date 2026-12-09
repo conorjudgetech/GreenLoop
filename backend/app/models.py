@@ -94,3 +94,15 @@ class Listing(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     seller: Mapped[Business] = relationship(lazy="joined")
+
+
+class Want(Base):
+    __tablename__ = "wants"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    business_id: Mapped[str] = mapped_column(String(36), ForeignKey("businesses.id"), index=True)
+    text: Mapped[str] = mapped_column(String(300))
+    category: Mapped[str] = mapped_column(String(40))
+    max_price_cents: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    business: Mapped[Business] = relationship(lazy="joined")

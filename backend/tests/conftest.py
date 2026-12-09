@@ -78,3 +78,14 @@ def listing(client):
         return response.json()
 
     return make
+
+
+@pytest.fixture
+def want(client):
+    def make(party, text, category="packaging_containers", max_price_cents=500):
+        body = {"text": text, "category": category, "max_price_cents": max_price_cents}
+        response = client.post("/api/wants", json=body, headers=party.h)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    return make
