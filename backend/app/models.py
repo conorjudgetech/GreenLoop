@@ -17,6 +17,18 @@ Area = Literal[
     "Rathmines",
     "Inchicore",
 ]
+CATEGORIES = (
+    "food_beverage",
+    "packaging_containers",
+    "furniture_equipment",
+    "textiles",
+    "raw_materials",
+    "horticulture_organic",
+    "office_supplies",
+    "electronics",
+    "other",
+)
+Category = Literal[*CATEGORIES]
 
 
 def new_id() -> str:
