@@ -44,3 +44,15 @@ def test_text_with_several_items_gives_one_draft_each():
 
 def test_cardboard_is_not_mistaken_for_serving_boards():
     assert ai.simulated_draft("40 cardboard boxes")[0].title == "Cardboard boxes"
+
+
+def test_more_everyday_items_are_known():
+    items = ai.simulated_draft("twelve scones and 2 litres of milk")
+    assert [(i.title, i.category, i.quantity, i.weight_kg) for i in items] == [
+        ("Pastries", "food_beverage", 12, 1.2),
+        ("Drinks", "food_beverage", 2, 2),
+    ]
+
+
+def test_spent_compost_is_not_mistaken_for_garden_compost():
+    assert ai.simulated_draft("2 bags of spent compost")[0].title == "Spent mushroom compost"
