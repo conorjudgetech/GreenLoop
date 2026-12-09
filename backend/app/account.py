@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app import auth
 from app.db import get_session
 from app.errors import ApiError
-from app.models import Area, Business
+from app.models import Area, Business, Rules
 
 router = APIRouter()
 
@@ -54,6 +54,7 @@ def register(body: Register, session: Annotated[Session, Depends(get_session)]):
         name=body.name,
         kind=body.kind,
         area=body.area,
+        rules=Rules(),
     )
     session.add(business)
     session.commit()

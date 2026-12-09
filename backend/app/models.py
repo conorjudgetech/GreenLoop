@@ -66,6 +66,15 @@ class Business(Base):
     kind: Mapped[str] = mapped_column(String(20))
     area: Mapped[str] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    rules: Mapped["Rules"] = relationship(lazy="joined")
+
+
+class Rules(Base):
+    __tablename__ = "rules"
+
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id"), primary_key=True)
+    max_distance_km: Mapped[int] = mapped_column(default=5)
+    charities_first_for_food: Mapped[bool] = mapped_column(default=True)
 
 
 def apart_km(a: Business, b: Business) -> float:

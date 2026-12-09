@@ -48,12 +48,15 @@ PASSWORD = "harbour-lantern-42"
 
 @pytest.fixture
 def signup(client):
-    def make(name="Áine's Café", area="Stoneybatter", kind="business"):
+    def make(name="Áine's Café", area="Stoneybatter", kind="business", **rules):
         email = "".join(c for c in name.lower() if c.isalnum()) + "@test.example"
         body = {"email": email, "password": PASSWORD, "name": name, "kind": kind, "area": area}
         response = client.post("/api/auth/register", json=body)
         assert response.status_code == 201, response.text
         headers = {"Authorization": f"Bearer {response.json()['token']}"}
+        if rules:
+            current = client.get("/api/rules", headers=headers).json()
+            assert client.put("/api/rules", json={**current, **rules}, headers=headers).is_success
         return SimpleNamespace(h=headers, **response.json()["business"])
 
     return make
