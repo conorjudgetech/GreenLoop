@@ -36,6 +36,9 @@ def make_drafts(
             ai_model=model,
             prompt_version=ai.PROMPT_VERSION,
         )
+        low, high = ai.known_price(item)
+        listing.suggested_low_cents, listing.suggested_high_cents = low, high
+        listing.price_cents = ai.round_50((low + high) / 2)
         session.add(listing)
         drafts.append(listing)
     session.commit()

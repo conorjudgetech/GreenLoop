@@ -27,3 +27,10 @@ def test_words_with_nothing_to_list_are_refused(client, signup):
     response = client.post("/api/listings/draft", data={"text": "..."}, headers=signup().h)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "nothing_spotted"
+
+
+def test_draft_price_is_the_middle_of_the_range_rounded_to_50_cents(client, signup):
+    response = client.post("/api/listings/draft", data={"text": "4 chairs"}, headers=signup().h)
+    item = response.json()["drafts"][0]
+    assert (item["suggested_low_cents"], item["suggested_high_cents"]) == (1000, 2500)
+    assert item["price_cents"] == 1750
