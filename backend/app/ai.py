@@ -295,3 +295,27 @@ def stated_price(text: str, quantity: int) -> int | None:
     if priced and (quantity == 1 or priced.group("each")):
         return cents_of(priced)
     return None
+
+
+class Fit(BaseModel):
+    want_id: str
+    score: float = Field(ge=0, le=1)
+    reason: str = Field("", max_length=200)
+
+
+# See also: https://snowballstem.org/algorithms/porter/stemmer.html
+def stems(text: str) -> set[str]:
+    stop = {"for", "and", "the", "with", "from", "some", "any", "our", "your", "about", "making"}
+    words = re.findall(r"[a-z]{3,}", text.lower().replace("keepcup", "keep cup"))
+    return {word.rstrip("s")[:5] for word in words if word not in stop}
+
+
+def match(listing_text: str, wants: list[tuple[str, str]]) -> list[Fit]:
+    listing_stems = stems(listing_text)
+    fits = []
+    for want_id, text in wants:
+        shared = listing_stems & stems(text)
+        if shared:
+            score = min(1.0, 0.5 + 0.25 * len(shared))
+            fits.append(Fit(want_id=want_id, score=score, reason=f"Wants {text}"))
+    return fits

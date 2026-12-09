@@ -82,3 +82,9 @@ def test_demo_photo_name_also_gives_the_three_items():
 
 def test_a_photo_name_describes_the_item_when_no_text_is_given():
     assert ai.simulated_draft("", "old-chairs_2024.jpg")[0].title == "Chairs"
+
+
+def test_match_needs_shared_words():
+    wants = [("w1", "glass jars or cups for candle making"), ("w2", "spent coffee grounds")]
+    fits = ai.match("Keep cups. Reusable keep cups.", wants)
+    assert [f.want_id for f in fits] == ["w1"] and fits[0].reason.startswith("Wants")
