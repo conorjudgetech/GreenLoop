@@ -226,14 +226,24 @@ def run_talk(session: Session, listing: Listing, match: Match) -> Deal:
     return deal
 
 
+def could_agree(listing: Listing, match: Match) -> bool:
+    buyer = match.business
+    if not (listing.seller.rules.agent_on and buyer.rules.agent_on):
+        return False
+    floor_each = Talk(listing, match.want, match.distance_km, 1, 0).floor(1)
+    budget = buyer.rules.monthly_budget_cents
+    return match.want.max_price_cents >= floor_each and budget >= floor_each
+
+
 def after_publish(session: Session, listing: Listing) -> list[Deal]:
     agreed = []
     for match in find_matches(session, listing):
         if available(session, listing) <= 0:
             break
-        deal = run_talk(session, listing, match)
-        if deal.status in OPEN_DEAL:
-            agreed.append(deal)
+        if could_agree(listing, match):
+            deal = run_talk(session, listing, match)
+            if deal.status in OPEN_DEAL:
+                agreed.append(deal)
     return agreed
 
 

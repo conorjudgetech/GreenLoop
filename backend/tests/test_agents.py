@@ -1,9 +1,12 @@
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from app import ai
 from app.agents import Talk, agent_view, check_move, negotiate, rules_summary
+from app.models import Deal
+from tests.conftest import JARS
 
 
 def make_talk(
@@ -151,3 +154,24 @@ def test_publishing_with_both_agents_on_agrees_a_deal(client, demo, listing):
     [deal] = listing(aine, "12 keep cups")["deals"]
     assert (deal["status"], deal["mode"], deal["price_cents"]) == ("agreed", "agent", 5400)
     assert deal["pickup_at"] and deal["other"]["name"] == "Liberties Candle Co"
+
+
+def test_no_talks_when_the_seller_agent_is_off(client, signup, want, listing):
+    aine = signup()
+    candles = signup(
+        "Liberties Candle Co", "The Liberties", agent_on=True, monthly_budget_cents=6000
+    )
+    want(candles, JARS)
+    assert listing(aine)["deals"] == []
+
+
+def test_no_talks_when_the_buyer_agent_is_off(client, signup, want, listing):
+    aine = signup(agent_on=True)
+    want(signup("Liberties Candle Co", "The Liberties", monthly_budget_cents=6000), JARS)
+    assert listing(aine)["deals"] == []
+
+
+def test_no_talks_when_the_buyer_cannot_afford_the_floor(session, signup, want, listing):
+    aine = signup(agent_on=True)
+    want(signup("Liberties Candle Co", "The Liberties", agent_on=True), JARS)
+    assert listing(aine)["deals"] == [] and session.scalar(select(Deal)) is None
