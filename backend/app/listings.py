@@ -11,7 +11,7 @@ from app.agents import after_publish
 from app.auth import current_business
 from app.config import settings
 from app.db import as_dict, get_session
-from app.deals import amount, deal_out
+from app.deals import amount, available, deal_out
 from app.errors import ApiError, get_or_404, require
 from app.models import AREAS, Business, Category, Listing, apart_km, new_id, utcnow
 
@@ -126,8 +126,10 @@ def change_listing(
     session: Annotated[Session, Depends(get_session)],
 ):
     listing = own_listing(session, listing_id, business)
-    editable = listing.status in ("draft", "live")
-    require(editable, 409, "not_editable", "Only a draft or live listing can change.")
+    editable = (
+        listing.status in ("draft", "live") and available(session, listing) == listing.quantity
+    )
+    require(editable, 409, "not_editable", "Only a draft or live listing with no deal can change.")
     changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     if "quantity" in changes:
         listing.weight_kg = round(listing.weight_kg * changes["quantity"] / listing.quantity, 2)
@@ -158,8 +160,10 @@ def withdraw(
     session: Annotated[Session, Depends(get_session)],
 ):
     listing = own_listing(session, listing_id, business)
-    allowed = listing.status in ("draft", "live")
-    require(allowed, 409, "cannot_withdraw", "This listing can no longer be withdrawn.")
+    allowed = (
+        listing.status in ("draft", "live") and available(session, listing) == listing.quantity
+    )
+    require(allowed, 409, "cannot_withdraw", "This listing has a deal. Cancel the deal first.")
     listing.status = "withdrawn"
     session.commit()
     return listing_out(listing)

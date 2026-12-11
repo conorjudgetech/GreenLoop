@@ -250,3 +250,17 @@ def test_the_budget_counts_deals_already_agreed_this_month(demo, listing):
     listing(aine)
     assert listing(aine, "30 glass jars")["deals"][0]["price_cents"] == 450
     assert listing(aine, "30 glass jars")["deals"] == []
+
+
+def test_a_listing_with_an_open_deal_cannot_change_or_be_withdrawn(
+    client, demo, listing, monkeypatch
+):
+    aine, _ = demo
+    script(monkeypatch, buyer=[move(price=2700, quantity=6)], seller=[move("accept")])
+    item = listing(aine)["listing"]
+    url = f"/api/listings/{item['id']}"
+    assert item["status"] == "live"
+    changed = client.patch(url, json={"quantity": 2}, headers=aine.h)
+    assert changed.json()["error"]["code"] == "not_editable"
+    withdrawn = client.post(f"{url}/withdraw", headers=aine.h)
+    assert withdrawn.json()["error"]["code"] == "cannot_withdraw"
