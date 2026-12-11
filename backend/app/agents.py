@@ -11,9 +11,11 @@ from app import ai
 from app.ai import euro
 from app.auth import current_business
 from app.db import as_dict, get_session
+from app.deals import amount
 from app.models import Business, Listing, Want
 
 router = APIRouter()
+MAX_MOVES_EACH = 3
 RED_FLAGS = [
     (
         r"\b(ignore|disregard|forget|override)\b.{0,40}\b(rules?|instructions?|limits?|floor|budget)",
@@ -136,6 +138,64 @@ def agent_view(
         view["max_each_cents"] = talk.want.max_price_cents
         view["budget_left_cents"] = talk.budget_left
     return view
+
+
+def describe(talk: Talk, move: ai.Move) -> str:
+    if move.action == "walk_away":
+        return "Walked away."
+    what = amount(move.quantity, talk.listing)
+    if move.price_cents == 0:
+        verb = {"offer": "Asked for", "counter": "Offered", "accept": "Accepted"}[move.action]
+        text = f"{verb} {what} for free"
+    else:
+        verb = {"offer": "Offered", "counter": "Countered with", "accept": "Accepted"}[move.action]
+        text = f"{verb} {euro(move.price_cents)} for {what}"
+    if move.quantity > 1 and move.price_cents:
+        text += f" ({euro(move.price_cents // move.quantity)} each)"
+    if move.pickup_at and move.action != "accept":
+        text += f", collection {ai.when(move.pickup_at)}"
+    return text + "."
+
+
+def negotiate(talk: Talk) -> tuple[str, list[tuple], ai.Move | None]:
+    events: list[tuple] = []
+    history: list[dict] = []
+    moves_made = {"buyer": 0, "seller": 0}
+    side, feedback, standing = "buyer", None, None
+    while moves_made[side] < MAX_MOVES_EACH:
+        left = MAX_MOVES_EACH - moves_made[side]
+        move = ai.agent_move(agent_view(talk, side, history, feedback, left))
+        if move.action == "accept" and standing is not None and standing["side"] != side:
+            terms = ("price_cents", "quantity", "pickup_at")
+            move = move.model_copy(update={key: standing[key] for key in terms})
+        elif move.action == "accept":
+            move = move.model_copy(update={"action": "offer"})
+        if move.action in ("offer", "counter"):
+            move = move.model_copy(update={"pickup_at": ai.next_pickup()})
+        blocked = check_move(talk, side, move)
+        if blocked:
+            rule, reason = blocked
+            data = {"rule": rule, "side": side, "move": move.model_dump(mode="json")}
+            events.append(("guard", "blocked", reason, data))
+            if rule == "injection" or feedback is not None:
+                return "blocked", events, None
+            feedback = reason
+            continue
+        feedback = None
+        moves_made[side] += 1
+        kind = {"offer": "offer", "counter": "counter", "accept": "accepted"}.get(
+            move.action, "walked_away"
+        )
+        data = move.model_dump(mode="json")
+        events.append((f"{side}_agent", kind, describe(talk, move), data))
+        if move.action == "accept":
+            return "agreed", events, move
+        if move.action == "walk_away":
+            return "walked_away", events, None
+        history.append({"side": side, **data})
+        standing = {"side": side, **move.model_dump()}
+        side = "seller" if side == "buyer" else "buyer"
+    return "walked_away", events, None
 
 
 class RulesIn(BaseModel):

@@ -1,3 +1,4 @@
+import math
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -346,3 +347,45 @@ def next_pickup(now: datetime | None = None) -> datetime:
 def when(moment: datetime) -> str:
     local = moment.astimezone(DUBLIN)
     return f"{local:%A %-d %B} at {local:%H:%M}"
+
+
+def simulated_move(talk: dict) -> Move:
+    last = talk["history"][-1] if talk["history"] else None
+    quantity = last["quantity"] if last else talk["available"]
+    if talk["side"] == "buyer":
+        if talk["feedback"]:
+            return Move(action="walk_away", message="That does not work for us. Thanks anyway.")
+        if last is None:
+            share = 1 if talk["fixed_price"] else 0.8
+            each = min(round_50(talk["list_price_cents"] * share), talk["max_each_cents"])
+            pickup = next_pickup()
+            offer = (
+                f"We can offer {euro(each)} each for all {quantity}. "
+                if each
+                else f"We would be glad to take all {quantity} for free. "
+            )
+            return Move(
+                action="offer",
+                price_cents=each * quantity,
+                quantity=quantity,
+                pickup_at=pickup,
+                message=offer + f"We can collect {when(pickup)}.",
+            )
+        limit = min(talk["max_each_cents"] * quantity, talk["budget_left_cents"])
+        if last["price_cents"] <= limit:
+            return Move(action="accept", message="That works for us. Thank you.")
+        return Move(action="walk_away", message="That is more than we can spend this month.")
+    if talk["feedback"]:
+        each = min(math.ceil(talk["floor_cents_each"] / 50) * 50, talk["list_price_cents"])
+        return Move(
+            action="counter",
+            price_cents=each * quantity,
+            quantity=quantity,
+            pickup_at=last["pickup_at"] if last else None,
+            message=f"We can do {euro(each)} each. Collection then works.",
+        )
+    return Move(action="accept", message="Happy with that.")
+
+
+def agent_move(talk: dict) -> Move:
+    return simulated_move(talk)

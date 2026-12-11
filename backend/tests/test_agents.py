@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import ai
-from app.agents import Talk, agent_view, check_move, rules_summary
+from app.agents import Talk, agent_view, check_move, negotiate, rules_summary
 
 
 def make_talk(
@@ -137,3 +137,10 @@ def test_the_seller_never_sees_the_buyer_limit_or_budget():
     view = agent_view(make_talk(), "seller", [], None, 3)
     assert view["floor_cents_each"] == 450
     assert "max_each_cents" not in view and "budget_left_cents" not in view
+
+
+def test_the_scripted_talk_is_blocked_once_then_agreed_at_the_floor():
+    outcome, events, terms = negotiate(make_talk())
+    assert [kind for _, kind, _, _ in events] == ["offer", "blocked", "counter", "accepted"]
+    assert (outcome, terms.price_cents, terms.quantity) == ("agreed", 5400, 12)
+    assert events[0][2].startswith("Offered €48.00 for 12 keep cups (€4.00 each)")
