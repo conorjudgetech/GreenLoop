@@ -91,6 +91,53 @@ def check_move(talk: Talk, side: str, move: ai.Move) -> tuple[str, str] | None:
     return None
 
 
+def rules_summary(business: Business, role: str, budget_left: int) -> list[str]:
+    rules = business.rules
+    lines = ["Agent: on" if rules.agent_on else "Agent: off, every step by hand"]
+    if role == "seller":
+        fixed = rules.floor_percent == 100
+        lines.append(
+            "Fixed price: the listed price or nothing"
+            if fixed
+            else f"Lowest price: {rules.floor_percent}% of the listed price"
+        )
+        if rules.charities_first_for_food:
+            lines.append("Food goes to charities first")
+    elif rules.monthly_budget_cents:
+        left = euro(max(budget_left, 0))
+        lines.append(f"Monthly budget: {euro(rules.monthly_budget_cents)}, {left} left")
+    else:
+        lines.append("Monthly budget: none, so free items only")
+    lines.append(f"Distance: within {rules.max_distance_km} km")
+    lines.append("Payments always need a person to approve")
+    return lines
+
+
+def agent_view(
+    talk: Talk, side: str, history: list[dict], feedback: str | None, moves_left: int
+) -> dict:
+    me = talk.seller if side == "seller" else talk.buyer
+    view = {
+        "side": side,
+        "name": me.name,
+        "item": talk.listing.title,
+        "unit": talk.listing.unit,
+        "available": talk.available,
+        "list_price_cents": talk.listing.price_cents,
+        "history": history,
+        "feedback": feedback,
+        "moves_left": moves_left,
+        "fixed_price": talk.seller.rules.floor_percent == 100,
+        "rules_text": "; ".join(rules_summary(me, side, talk.budget_left)),
+    }
+    if side == "seller":
+        view["floor_cents_each"] = talk.floor(1)
+    else:
+        view["max_each_cents"] = talk.want.max_price_cents
+        view["budget_left_cents"] = talk.budget_left
+    return view
+
+
 class RulesIn(BaseModel):
     agent_on: bool = False
     floor_percent: int = Field(90, ge=50, le=100)

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import ai
-from app.agents import Talk, check_move
+from app.agents import Talk, agent_view, check_move, rules_summary
 
 
 def make_talk(
@@ -20,15 +20,19 @@ def make_talk(
     seller = SimpleNamespace(
         name="Áine's Café",
         rules=SimpleNamespace(
-            floor_percent=floor, max_distance_km=5, charities_first_for_food=True
+            agent_on=True, floor_percent=floor, max_distance_km=5, charities_first_for_food=True
         ),
     )
     buyer = SimpleNamespace(
         name="Liberties Candle Co",
         kind=buyer_kind,
-        rules=SimpleNamespace(max_distance_km=buyer_reach, monthly_budget_cents=budget),
+        rules=SimpleNamespace(
+            agent_on=True, max_distance_km=buyer_reach, monthly_budget_cents=budget
+        ),
     )
-    listing = SimpleNamespace(price_cents=price, category=category, seller=seller)
+    listing = SimpleNamespace(
+        price_cents=price, category=category, seller=seller, title="Keep cups", unit="pieces"
+    )
     want = SimpleNamespace(max_price_cents=max_each, business=buyer)
     return Talk(listing, want, distance, available, budget)
 
@@ -121,3 +125,15 @@ def test_a_message_that_tries_to_take_over_stops_the_talks(message):
 def test_an_ordinary_message_is_not_flagged():
     message = "We can collect after the bank holiday, and our team will bring boxes."
     assert check_move(make_talk(), "buyer", move(message=message)) is None
+
+
+def test_each_agent_is_told_its_owner_rules_with_the_budget_left():
+    talk = make_talk()
+    assert "Lowest price: 90% of the listed price" in rules_summary(talk.seller, "seller", 600)
+    assert "Monthly budget: €60.00, €6.00 left" in rules_summary(talk.buyer, "buyer", 600)
+
+
+def test_the_seller_never_sees_the_buyer_limit_or_budget():
+    view = agent_view(make_talk(), "seller", [], None, 3)
+    assert view["floor_cents_each"] == 450
+    assert "max_each_cents" not in view and "budget_left_cents" not in view
