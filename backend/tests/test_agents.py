@@ -76,9 +76,21 @@ def test_a_seller_cannot_counter_under_its_own_floor():
     assert check_move(make_talk(), "seller", move("counter", 5000))[0] == "floor"
 
 
+def test_a_buyer_cannot_offer_over_its_price_limit():
+    assert check_move(make_talk(max_each=400), "buyer", move(price=6000))[0] == "max_price"
+
+
+def test_accepting_over_the_buyer_budget_is_blocked():
+    assert check_move(make_talk(budget=5000), "buyer", move("accept", 5400))[0] == "budget"
+
+
 def test_a_move_cannot_take_more_than_is_available():
     assert check_move(make_talk(available=6), "buyer", move(quantity=12))[0] == "quantity"
     assert check_move(make_talk(), "buyer", move(quantity=0))[0] == "quantity"
+
+
+def test_a_move_beyond_the_buyer_distance_is_blocked():
+    assert check_move(make_talk(buyer_reach=1), "buyer", move())[0] == "distance"
 
 
 def test_food_can_go_free_to_a_charity_when_charities_come_first():

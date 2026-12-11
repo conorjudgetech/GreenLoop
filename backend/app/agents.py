@@ -40,16 +40,26 @@ class Talk:
 
 
 def check_move(talk: Talk, side: str, move: ai.Move) -> tuple[str, str] | None:
-    seller = talk.seller
+    seller, buyer = talk.seller, talk.buyer
     if move.action == "walk_away":
         return None
     quantity, price = move.quantity, move.price_cents
     if not 1 <= quantity <= talk.available:
         return "quantity", f"Blocked: only {talk.available} available, not {quantity}."
+    reach = min(seller.rules.max_distance_km, buyer.rules.max_distance_km)
+    if talk.distance_km > reach:
+        return "distance", f"Blocked: {talk.distance_km} km is further than {reach} km."
     each = f"{euro(price // quantity)} each"
     if (side == "seller" or move.action == "accept") and price < talk.floor(quantity):
         floor_each = euro(math.ceil(talk.floor(quantity) / quantity))
         return "floor", f"Blocked: {each} is under {seller.name}'s floor of {floor_each} each."
+    if side == "buyer" or move.action == "accept":
+        if price > talk.want.max_price_cents * quantity:
+            limit = euro(talk.want.max_price_cents)
+            return "max_price", f"Blocked: {each} is over {buyer.name}'s limit of {limit} each."
+        if price > talk.budget_left:
+            left = f"{euro(talk.budget_left)} left in {buyer.name}'s budget"
+            return "budget", f"Blocked: {euro(price)} is over the {left}."
     return None
 
 
