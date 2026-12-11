@@ -243,3 +243,10 @@ def test_a_partial_deal_leaves_the_rest_for_the_next_buyer(
     script(monkeypatch, buyer=[half, half], seller=[move("accept"), move("accept")])
     deals = listing(aine)["deals"]
     assert [d["quantity"] for d in deals] == [6, 6]
+
+
+def test_the_budget_counts_deals_already_agreed_this_month(demo, listing):
+    aine, _ = demo
+    listing(aine)
+    assert listing(aine, "30 glass jars")["deals"][0]["price_cents"] == 450
+    assert listing(aine, "30 glass jars")["deals"] == []

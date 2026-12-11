@@ -11,7 +11,7 @@ from app import ai
 from app.ai import euro
 from app.auth import current_business
 from app.db import as_dict, get_session
-from app.deals import add_event, amount, available
+from app.deals import add_event, amount, available, spent_this_month
 from app.models import OPEN_DEAL, Business, Deal, Listing, Want
 from app.wants import Match, find_matches
 
@@ -206,7 +206,7 @@ def run_talk(session: Session, listing: Listing, match: Match) -> Deal:
         want=match.want,
         distance_km=match.distance_km,
         available=available(session, listing),
-        budget_left=buyer.rules.monthly_budget_cents,
+        budget_left=buyer.rules.monthly_budget_cents - spent_this_month(session, buyer.id),
     )
     outcome, events, terms = negotiate(talk)
     quantity = terms.quantity if terms else talk.available
@@ -239,13 +239,13 @@ def run_talk(session: Session, listing: Listing, match: Match) -> Deal:
     return deal
 
 
-def could_agree(listing: Listing, match: Match) -> bool:
+def could_agree(session: Session, listing: Listing, match: Match) -> bool:
     buyer = match.business
     if not (listing.seller.rules.agent_on and buyer.rules.agent_on):
         return False
     floor_each = Talk(listing, match.want, match.distance_km, 1, 0).floor(1)
-    budget = buyer.rules.monthly_budget_cents
-    return match.want.max_price_cents >= floor_each and budget >= floor_each
+    budget_left = buyer.rules.monthly_budget_cents - spent_this_month(session, buyer.id)
+    return match.want.max_price_cents >= floor_each and budget_left >= floor_each
 
 
 def after_publish(session: Session, listing: Listing) -> list[Deal]:
@@ -253,7 +253,7 @@ def after_publish(session: Session, listing: Listing) -> list[Deal]:
     for match in find_matches(session, listing):
         if available(session, listing) <= 0:
             break
-        if could_agree(listing, match):
+        if could_agree(session, listing, match):
             deal = run_talk(session, listing, match)
             if deal.status in OPEN_DEAL:
                 agreed.append(deal)

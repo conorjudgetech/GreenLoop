@@ -32,6 +32,16 @@ def available(session: Session, listing: Listing) -> int:
     return listing.quantity - session.scalar(taken)
 
 
+def spent_this_month(session: Session, buyer_id: str) -> int:
+    month_start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    spent = select(func.coalesce(func.sum(Deal.price_cents), 0)).where(
+        Deal.buyer_id == buyer_id,
+        Deal.created_at >= month_start,
+        Deal.status.in_((*OPEN_DEAL, "completed")),
+    )
+    return session.scalar(spent)
+
+
 def deal_out(deal: Deal, business: Business) -> dict:
     is_seller = business.id == deal.seller_id
     other = deal.buyer if is_seller else deal.seller
