@@ -1,4 +1,6 @@
 import re
+from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -319,3 +321,15 @@ def match(listing_text: str, wants: list[tuple[str, str]]) -> list[Fit]:
             score = min(1.0, 0.5 + 0.25 * len(shared))
             fits.append(Fit(want_id=want_id, score=score, reason=f"Wants {text}"))
     return fits
+
+
+class Move(BaseModel):
+    action: Literal["offer", "counter", "accept", "walk_away"]
+    price_cents: int = Field(0, ge=0)
+    quantity: int = Field(0, ge=0)
+    pickup_at: datetime | None = None
+    message: str = Field("", max_length=600)
+
+
+def euro(cents: int) -> str:
+    return f"€{cents / 100:,.2f}"

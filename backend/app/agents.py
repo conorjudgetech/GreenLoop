@@ -1,14 +1,56 @@
+import math
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app import ai
+from app.ai import euro
 from app.auth import current_business
 from app.db import as_dict, get_session
-from app.models import Business
+from app.models import Business, Listing, Want
 
 router = APIRouter()
+
+
+@dataclass
+class Talk:
+    listing: Listing
+    want: Want
+    distance_km: float
+    available: int
+    budget_left: int
+
+    @property
+    def seller(self) -> Business:
+        return self.listing.seller
+
+    @property
+    def buyer(self) -> Business:
+        return self.want.business
+
+    def floor(self, quantity: int) -> int:
+        rules = self.seller.rules
+        food_for_charity = self.listing.category == "food_beverage" and self.buyer.kind == "charity"
+        if food_for_charity and rules.charities_first_for_food:
+            return 0
+        return math.ceil(self.listing.price_cents * quantity * rules.floor_percent / 100)
+
+
+def check_move(talk: Talk, side: str, move: ai.Move) -> tuple[str, str] | None:
+    seller = talk.seller
+    if move.action == "walk_away":
+        return None
+    quantity, price = move.quantity, move.price_cents
+    if not 1 <= quantity <= talk.available:
+        return "quantity", f"Blocked: only {talk.available} available, not {quantity}."
+    each = f"{euro(price // quantity)} each"
+    if (side == "seller" or move.action == "accept") and price < talk.floor(quantity):
+        floor_each = euro(math.ceil(talk.floor(quantity) / quantity))
+        return "floor", f"Blocked: {each} is under {seller.name}'s floor of {floor_each} each."
+    return None
 
 
 class RulesIn(BaseModel):

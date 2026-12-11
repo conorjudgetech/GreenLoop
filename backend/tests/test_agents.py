@@ -1,3 +1,40 @@
+from types import SimpleNamespace
+
+from app import ai
+from app.agents import Talk, check_move
+
+
+def make_talk(
+    price=500,
+    floor=90,
+    max_each=500,
+    budget=6000,
+    available=12,
+    distance=1.4,
+    category="packaging_containers",
+    buyer_kind="business",
+    buyer_reach=5,
+):
+    seller = SimpleNamespace(
+        name="Áine's Café",
+        rules=SimpleNamespace(
+            floor_percent=floor, max_distance_km=5, charities_first_for_food=True
+        ),
+    )
+    buyer = SimpleNamespace(
+        name="Liberties Candle Co",
+        kind=buyer_kind,
+        rules=SimpleNamespace(max_distance_km=buyer_reach, monthly_budget_cents=budget),
+    )
+    listing = SimpleNamespace(price_cents=price, category=category, seller=seller)
+    want = SimpleNamespace(max_price_cents=max_each, business=buyer)
+    return Talk(listing, want, distance, available, budget)
+
+
+def move(action="offer", price=4800, quantity=12, message=""):
+    return ai.Move(action=action, price_cents=price, quantity=quantity, message=message)
+
+
 def test_rules_start_with_the_defaults(client, signup):
     rules = client.get("/api/rules", headers=signup().h).json()
     assert rules == {
@@ -23,3 +60,31 @@ def test_the_floor_stays_between_half_and_the_full_price(client, signup):
     assert (rules["agent_on"], rules["floor_percent"]) == (True, 80)
     response = client.put("/api/rules", json={**rules, "floor_percent": 40}, headers=aine.h)
     assert response.status_code == 422
+
+
+def test_a_buyer_can_offer_under_the_seller_floor():
+    assert check_move(make_talk(), "buyer", move(price=4800)) is None
+
+
+def test_accepting_under_the_seller_floor_is_blocked():
+    rule, reason = check_move(make_talk(), "seller", move("accept", 4800))
+    assert rule == "floor"
+    assert reason == "Blocked: €4.00 each is under Áine's Café's floor of €4.50 each."
+
+
+def test_a_seller_cannot_counter_under_its_own_floor():
+    assert check_move(make_talk(), "seller", move("counter", 5000))[0] == "floor"
+
+
+def test_a_move_cannot_take_more_than_is_available():
+    assert check_move(make_talk(available=6), "buyer", move(quantity=12))[0] == "quantity"
+    assert check_move(make_talk(), "buyer", move(quantity=0))[0] == "quantity"
+
+
+def test_food_can_go_free_to_a_charity_when_charities_come_first():
+    talk = make_talk(category="food_beverage", buyer_kind="charity", max_each=0, budget=0)
+    assert check_move(talk, "seller", move("accept", 0)) is None
+
+
+def test_walking_away_is_always_allowed():
+    assert check_move(make_talk(), "buyer", ai.Move(action="walk_away")) is None
