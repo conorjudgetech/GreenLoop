@@ -234,6 +234,8 @@ def run_talk(session: Session, listing: Listing, match: Match) -> Deal:
     if outcome != "agreed":
         ended = "Talks stopped by the guard." if outcome == "blocked" else "No deal this time."
         add_event(session, deal, "system", "walked_away", ended)
+    elif quantity >= talk.available:
+        listing.status = "agreed"
     return deal
 
 

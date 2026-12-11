@@ -217,3 +217,29 @@ def test_a_message_that_tries_to_take_over_is_recorded(session, demo, listing, m
     kinds = [(e.actor, e.kind) for e in events_of(session, deal.id)]
     assert deal.status == "cancelled"
     assert kinds[-2:] == [("guard", "blocked"), ("system", "walked_away")]
+
+
+def test_the_listing_is_agreed_once_all_of_it_is_taken(client, demo, listing):
+    aine, _ = demo
+    item = listing(aine)["listing"]
+    assert client.get(f"/api/listings/{item['id']}", headers=aine.h).json()["status"] == "agreed"
+
+
+def test_only_the_first_agreed_deal_goes_ahead(session, demo, signup, want, listing):
+    aine, _ = demo
+    other = signup("Temple Bar Candles", "Temple Bar", agent_on=True, monthly_budget_cents=9000)
+    want(other, "keep cups and jars for candles")
+    assert len(listing(aine)["deals"]) == 1
+    assert len(list(session.scalars(select(Deal)))) == 1
+
+
+def test_a_partial_deal_leaves_the_rest_for_the_next_buyer(
+    demo, signup, want, listing, monkeypatch
+):
+    aine, _ = demo
+    other = signup("Temple Bar Candles", "Temple Bar", agent_on=True, monthly_budget_cents=9000)
+    want(other, "cups")
+    half = move(price=2700, quantity=6)
+    script(monkeypatch, buyer=[half, half], seller=[move("accept"), move("accept")])
+    deals = listing(aine)["deals"]
+    assert [d["quantity"] for d in deals] == [6, 6]
