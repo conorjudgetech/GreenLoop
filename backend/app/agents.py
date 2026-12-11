@@ -11,7 +11,7 @@ from app import ai
 from app.ai import euro
 from app.auth import current_business
 from app.db import as_dict, get_session
-from app.deals import amount, available
+from app.deals import add_event, amount, available
 from app.models import OPEN_DEAL, Business, Deal, Listing, Want
 from app.wants import Match, find_matches
 
@@ -223,6 +223,17 @@ def run_talk(session: Session, listing: Listing, match: Match) -> Deal:
     )
     session.add(deal)
     session.flush()
+    origin = {"photo": "a photo", "text": "a few words"}
+    model = "simulated AI" if listing.ai_model == ai.SIMULATED else listing.ai_model
+    drafted = f"Drafted from {origin[listing.source]} by {model}."
+    add_event(session, deal, "seller_agent", "drafted", drafted, model=listing.ai_model)
+    matched = f"Matched with {buyer.name}, {match.distance_km} km away. {match.reason}."
+    add_event(session, deal, "system", "matched", matched.replace("..", "."), score=match.score)
+    for actor, kind, text, data in events:
+        add_event(session, deal, actor, kind, text, **data)
+    if outcome != "agreed":
+        ended = "Talks stopped by the guard." if outcome == "blocked" else "No deal this time."
+        add_event(session, deal, "system", "walked_away", ended)
     return deal
 
 

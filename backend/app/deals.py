@@ -1,8 +1,10 @@
+from datetime import timedelta
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import as_dict
-from app.models import OPEN_DEAL, Business, Deal, Listing, apart_km
+from app.models import OPEN_DEAL, Business, Deal, DealEvent, Listing, apart_km, utcnow
 
 LISTING_KEYS = (
     "id",
@@ -44,3 +46,15 @@ def deal_out(deal: Deal, business: Business) -> dict:
             "distance_km": apart_km(business, other),
         },
     }
+
+
+last_event_at = utcnow()
+
+
+def add_event(session: Session, deal: Deal, actor: str, kind: str, text: str, **data) -> None:
+    global last_event_at
+    last_event_at = max(utcnow(), last_event_at + timedelta(microseconds=1))
+    event = DealEvent(
+        deal_id=deal.id, at=last_event_at, actor=actor, kind=kind, text=text, data=data
+    )
+    session.add(event)
