@@ -1,13 +1,15 @@
 import re
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from app.models import Category
+from app.models import Category, utcnow
 
 SIMULATED = "simulated"
 PROMPT_VERSION = "lean-1"
+DUBLIN = ZoneInfo("Europe/Dublin")
 KNOWN = [
     (
         ("keepcup", "keep cup", "reusable cup"),
@@ -333,3 +335,14 @@ class Move(BaseModel):
 
 def euro(cents: int) -> str:
     return f"€{cents / 100:,.2f}"
+
+
+def next_pickup(now: datetime | None = None) -> datetime:
+    local = (now or utcnow()).astimezone(DUBLIN) + timedelta(days=1)
+    local += timedelta(days=(3 - local.weekday()) % 7)
+    return local.replace(hour=16, minute=0, second=0, microsecond=0).astimezone(UTC)
+
+
+def when(moment: datetime) -> str:
+    local = moment.astimezone(DUBLIN)
+    return f"{local:%A %-d %B} at {local:%H:%M}"

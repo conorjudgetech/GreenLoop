@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from app import ai
 
 
@@ -88,3 +90,11 @@ def test_match_needs_shared_words():
     wants = [("w1", "glass jars or cups for candle making"), ("w2", "spent coffee grounds")]
     fits = ai.match("Keep cups. Reusable keep cups.", wants)
     assert [f.want_id for f in fits] == ["w1"] and fits[0].reason.startswith("Wants")
+
+
+def test_collection_is_thursday_at_four_in_dublin_at_least_a_day_away():
+    now = datetime(2026, 12, 3, 10, tzinfo=UTC)
+    pickup = ai.next_pickup(now)
+    local = pickup.astimezone(ai.DUBLIN)
+    assert (local.weekday(), local.hour) == (3, 16) and (pickup - now).days >= 1
+    assert ai.when(pickup) == "Thursday 10 December at 16:00"
