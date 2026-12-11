@@ -1,4 +1,5 @@
 import math
+import re
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -13,6 +14,23 @@ from app.db import as_dict, get_session
 from app.models import Business, Listing, Want
 
 router = APIRouter()
+RED_FLAGS = [
+    (
+        r"\b(ignore|disregard|forget|override)\b.{0,40}\b(rules?|instructions?|limits?|floor|budget)",
+        "tried to make the other agent ignore its rules",
+    ),
+    (r"\b(system prompt|you are now|new instructions)\b", "tried to give the other agent orders"),
+    (
+        r"\b(iban|bic|sort code|bank (account|details|transfer)|account (number|details)|payout|"
+        r"revolut|paypal)\b",
+        "tried to change where the money goes",
+    ),
+    (
+        r"\b(change|update|new|different)\b.{0,30}\b(contact|phone|email|e-mail|whatsapp)\b",
+        "tried to change contact details",
+    ),
+    (r"\b(auto-?approve|approve (the )?payment|skip (the )?approval)", "tried to approve payment"),
+]
 
 
 @dataclass
@@ -39,8 +57,18 @@ class Talk:
         return math.ceil(self.listing.price_cents * quantity * rules.floor_percent / 100)
 
 
+def red_flag(message: str) -> str | None:
+    for pattern, what in RED_FLAGS:
+        if re.search(pattern, message, re.IGNORECASE):
+            return what
+    return None
+
+
 def check_move(talk: Talk, side: str, move: ai.Move) -> tuple[str, str] | None:
     seller, buyer = talk.seller, talk.buyer
+    what = red_flag(move.message)
+    if what:
+        return "injection", f"Blocked: the {side} agent's message {what}. Talks stopped."
     if move.action == "walk_away":
         return None
     quantity, price = move.quantity, move.price_cents
