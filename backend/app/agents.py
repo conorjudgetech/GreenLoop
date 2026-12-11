@@ -12,6 +12,9 @@ router = APIRouter()
 
 
 class RulesIn(BaseModel):
+    agent_on: bool = False
+    floor_percent: int = Field(90, ge=50, le=100)
+    monthly_budget_cents: int = Field(0, ge=0, le=10_000_000)
     max_distance_km: int = Field(5, ge=1, le=50)
     charities_first_for_food: bool = True
 

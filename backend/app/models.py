@@ -3,7 +3,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy import ForeignKey, String, Text, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.db import UTCDateTime
@@ -73,6 +73,9 @@ class Rules(Base):
     __tablename__ = "rules"
 
     business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id"), primary_key=True)
+    agent_on: Mapped[bool] = mapped_column(default=False, server_default=false())
+    floor_percent: Mapped[int] = mapped_column(default=90, server_default="90")
+    monthly_budget_cents: Mapped[int] = mapped_column(default=0, server_default="0")
     max_distance_km: Mapped[int] = mapped_column(default=5)
     charities_first_for_food: Mapped[bool] = mapped_column(default=True)
 
