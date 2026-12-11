@@ -11,8 +11,9 @@ from app import ai
 from app.ai import euro
 from app.auth import current_business
 from app.db import as_dict, get_session
-from app.deals import amount
-from app.models import Business, Listing, Want
+from app.deals import amount, available
+from app.models import OPEN_DEAL, Business, Deal, Listing, Want
+from app.wants import Match, find_matches
 
 router = APIRouter()
 MAX_MOVES_EACH = 3
@@ -196,6 +197,44 @@ def negotiate(talk: Talk) -> tuple[str, list[tuple], ai.Move | None]:
         standing = {"side": side, **move.model_dump()}
         side = "seller" if side == "buyer" else "buyer"
     return "walked_away", events, None
+
+
+def run_talk(session: Session, listing: Listing, match: Match) -> Deal:
+    buyer = match.business
+    talk = Talk(
+        listing=listing,
+        want=match.want,
+        distance_km=match.distance_km,
+        available=available(session, listing),
+        budget_left=buyer.rules.monthly_budget_cents,
+    )
+    outcome, events, terms = negotiate(talk)
+    quantity = terms.quantity if terms else talk.available
+    deal = Deal(
+        listing_id=listing.id,
+        seller_id=listing.seller_id,
+        buyer_id=buyer.id,
+        mode="agent",
+        quantity=quantity,
+        price_cents=terms.price_cents if terms else 0,
+        weight_kg=round(listing.weight_kg * quantity / listing.quantity, 2),
+        pickup_at=terms.pickup_at if terms else None,
+        status="agreed" if outcome == "agreed" else "cancelled",
+    )
+    session.add(deal)
+    session.flush()
+    return deal
+
+
+def after_publish(session: Session, listing: Listing) -> list[Deal]:
+    agreed = []
+    for match in find_matches(session, listing):
+        if available(session, listing) <= 0:
+            break
+        deal = run_talk(session, listing, match)
+        if deal.status in OPEN_DEAL:
+            agreed.append(deal)
+    return agreed
 
 
 class RulesIn(BaseModel):

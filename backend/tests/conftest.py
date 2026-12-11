@@ -62,6 +62,7 @@ def signup(client):
     return make
 
 
+JARS = "glass jars or cups for candle making, 200 to 300 ml"
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 
 
@@ -92,3 +93,13 @@ def want(client):
         return response.json()
 
     return make
+
+
+@pytest.fixture
+def demo(signup, want):
+    aine = signup(agent_on=True)
+    candles = signup(
+        "Liberties Candle Co", "The Liberties", agent_on=True, monthly_budget_cents=6000
+    )
+    want(candles, JARS)
+    return aine, candles

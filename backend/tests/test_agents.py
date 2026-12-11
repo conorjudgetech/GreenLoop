@@ -144,3 +144,10 @@ def test_the_scripted_talk_is_blocked_once_then_agreed_at_the_floor():
     assert [kind for _, kind, _, _ in events] == ["offer", "blocked", "counter", "accepted"]
     assert (outcome, terms.price_cents, terms.quantity) == ("agreed", 5400, 12)
     assert events[0][2].startswith("Offered €48.00 for 12 keep cups (€4.00 each)")
+
+
+def test_publishing_with_both_agents_on_agrees_a_deal(client, demo, listing):
+    aine, _ = demo
+    [deal] = listing(aine, "12 keep cups")["deals"]
+    assert (deal["status"], deal["mode"], deal["price_cents"]) == ("agreed", "agent", 5400)
+    assert deal["pickup_at"] and deal["other"]["name"] == "Liberties Candle Co"

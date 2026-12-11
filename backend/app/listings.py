@@ -7,10 +7,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app import ai
+from app.agents import after_publish
 from app.auth import current_business
 from app.config import settings
 from app.db import as_dict, get_session
-from app.deals import amount
+from app.deals import amount, deal_out
 from app.errors import ApiError, get_or_404, require
 from app.models import AREAS, Business, Category, Listing, apart_km, new_id, utcnow
 
@@ -145,8 +146,9 @@ def publish(
     listing = own_listing(session, listing_id, business)
     require(listing.status == "draft", 409, "not_draft", "This listing is already published.")
     listing.status, listing.published_at = "live", utcnow()
+    deals = after_publish(session, listing)
     session.commit()
-    return {"listing": listing_out(listing)}
+    return {"listing": listing_out(listing), "deals": [deal_out(deal, business) for deal in deals]}
 
 
 @router.post("/listings/{listing_id}/withdraw")

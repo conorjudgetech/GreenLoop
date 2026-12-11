@@ -1,4 +1,19 @@
-from app.models import Listing
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.db import as_dict
+from app.models import OPEN_DEAL, Business, Deal, Listing, apart_km
+
+LISTING_KEYS = (
+    "id",
+    "title",
+    "unit",
+    "photo_url",
+    "description",
+    "category",
+    "quantity",
+    "price_cents",
+)
 
 
 def amount(quantity: int, listing: Listing) -> str:
@@ -6,3 +21,26 @@ def amount(quantity: int, listing: Listing) -> str:
     if listing.unit == "pieces":
         return f"{quantity} {title}"
     return f"{quantity} {listing.unit} {title}"
+
+
+def available(session: Session, listing: Listing) -> int:
+    taken = select(func.coalesce(func.sum(Deal.quantity), 0)).where(
+        Deal.listing_id == listing.id, Deal.status.in_(OPEN_DEAL)
+    )
+    return listing.quantity - session.scalar(taken)
+
+
+def deal_out(deal: Deal, business: Business) -> dict:
+    is_seller = business.id == deal.seller_id
+    other = deal.buyer if is_seller else deal.seller
+    return {
+        **as_dict(deal),
+        "role": "seller" if is_seller else "buyer",
+        "listing": {key: getattr(deal.listing, key) for key in LISTING_KEYS},
+        "other": {
+            "id": other.id,
+            "name": other.name,
+            "area": other.area,
+            "distance_km": apart_km(business, other),
+        },
+    }

@@ -1,7 +1,6 @@
 from app.models import Listing
 from app.wants import find_matches
-
-JARS = "glass jars or cups for candle making, 200 to 300 ml"
+from tests.conftest import JARS
 
 
 def matches_for(session, listing_id):
