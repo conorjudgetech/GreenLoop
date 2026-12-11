@@ -3,7 +3,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import ForeignKey, String, Text, false
+from sqlalchemy import JSON, ForeignKey, String, Text, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.db import UTCDateTime
@@ -33,6 +33,7 @@ CATEGORIES = (
     "other",
 )
 Category = Literal[*CATEGORIES]
+OPEN_DEAL = ("agreed", "approved", "paid")
 
 
 # Source: https://en.wikipedia.org/wiki/Haversine_formula
@@ -118,3 +119,34 @@ class Want(Base):
     max_price_cents: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     business: Mapped[Business] = relationship(lazy="joined")
+
+
+class Deal(Base):
+    __tablename__ = "deals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    listing_id: Mapped[str] = mapped_column(String(36), ForeignKey("listings.id"), index=True)
+    seller_id: Mapped[str] = mapped_column(String(36), ForeignKey("businesses.id"), index=True)
+    buyer_id: Mapped[str] = mapped_column(String(36), ForeignKey("businesses.id"), index=True)
+    quantity: Mapped[int]
+    price_cents: Mapped[int]
+    weight_kg: Mapped[float] = mapped_column(default=0)
+    pickup_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    mode: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(20), default="agreed", index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    listing: Mapped[Listing] = relationship(lazy="joined")
+    seller: Mapped[Business] = relationship(foreign_keys=[seller_id], lazy="joined")
+    buyer: Mapped[Business] = relationship(foreign_keys=[buyer_id], lazy="joined")
+
+
+class DealEvent(Base):
+    __tablename__ = "deal_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    deal_id: Mapped[str] = mapped_column(String(36), ForeignKey("deals.id"), index=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    actor: Mapped[str] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(20))
+    text: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
