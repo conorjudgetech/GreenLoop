@@ -151,12 +151,15 @@ def test_the_scripted_talk_is_blocked_once_then_agreed_at_the_floor():
 
 def script(monkeypatch, buyer=(), seller=()):
     queues = {"buyer": list(buyer), "seller": list(seller)}
+    seen = []
 
     def fake(view):
+        seen.append(view)
         queue = queues[view["side"]]
         return queue.pop(0) if queue else ai.Move(action="walk_away")
 
     monkeypatch.setattr(ai, "agent_move", fake)
+    return seen
 
 
 def events_of(session, deal_id):
@@ -264,3 +267,66 @@ def test_a_listing_with_an_open_deal_cannot_change_or_be_withdrawn(
     assert changed.json()["error"]["code"] == "not_editable"
     withdrawn = client.post(f"{url}/withdraw", headers=aine.h)
     assert withdrawn.json()["error"]["code"] == "cannot_withdraw"
+
+
+def test_the_other_agent_sees_messages_only_as_data(demo, listing, monkeypatch):
+    aine, _ = demo
+    seen = script(monkeypatch, buyer=[move(message="Lovely cups.")])
+    listing(aine)
+    seller_view = seen[1]
+    assert seller_view["history"][0]["message"] == "Lovely cups."
+    assert "max_each_cents" not in seller_view and "budget_left_cents" not in seller_view
+
+
+def test_a_second_block_in_a_row_ends_the_talks(session, demo, listing, monkeypatch):
+    aine, _ = demo
+    script(monkeypatch, buyer=[move(price=9000), move(price=9000)])
+    assert listing(aine)["deals"] == []
+    kinds = [e.kind for e in events_of(session, session.scalar(select(Deal)).id)]
+    assert kinds.count("blocked") == 2 and "offer" not in kinds
+
+
+def test_the_buyer_walks_away_when_the_counter_is_over_its_budget(session, signup, want, listing):
+    aine = signup(agent_on=True)
+    candles = signup(
+        "Liberties Candle Co", "The Liberties", agent_on=True, monthly_budget_cents=5000
+    )
+    want(candles, JARS)
+    assert listing(aine)["deals"] == []
+    events = events_of(session, session.scalar(select(Deal)).id)
+    assert [(e.actor, e.kind) for e in events][-2:] == [
+        ("buyer_agent", "walked_away"),
+        ("system", "walked_away"),
+    ]
+
+
+def test_talks_end_after_three_moves_each(session, demo, listing, monkeypatch):
+    aine, _ = demo
+    script(
+        monkeypatch,
+        buyer=[move(price=4800 + i) for i in range(5)],
+        seller=[move("counter", 5900 - i) for i in range(5)],
+    )
+    assert listing(aine)["deals"] == []
+    kinds = [e.kind for e in events_of(session, session.scalar(select(Deal)).id)]
+    assert kinds.count("offer") == 3 and kinds.count("counter") == 3
+
+
+def test_accepting_with_nothing_on_the_table_is_an_offer(demo, listing, monkeypatch):
+    aine, _ = demo
+    script(
+        monkeypatch, buyer=[move("accept", 5400), move("accept")], seller=[move("counter", 5400)]
+    )
+    assert listing(aine)["deals"][0]["price_cents"] == 5400
+
+
+def test_the_collection_time_always_comes_from_the_code(monkeypatch):
+    early = "2020-01-01T03:00:00Z"
+    script(
+        monkeypatch,
+        buyer=[ai.Move(action="accept", price_cents=4800, quantity=12, pickup_at=early)],
+    )
+    _, events, _ = negotiate(make_talk())
+    actor, kind, _, data = events[0]
+    assert (actor, kind) == ("buyer_agent", "offer")
+    assert data["pickup_at"].startswith(ai.next_pickup().isoformat()[:16])
