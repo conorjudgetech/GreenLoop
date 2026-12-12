@@ -3,8 +3,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import JSON, ForeignKey, String, Text, false
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy import JSON, ForeignKey, String, Text, false, func, or_, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 from app.db import UTCDateTime
 
@@ -135,9 +135,24 @@ class Deal(Base):
     mode: Mapped[str] = mapped_column(String(10))
     status: Mapped[str] = mapped_column(String(20), default="agreed", index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    seller_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    buyer_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    payment_ref: Mapped[str | None] = mapped_column(String(100))
+    pass_code: Mapped[str | None] = mapped_column(String(4))
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     listing: Mapped[Listing] = relationship(lazy="joined")
     seller: Mapped[Business] = relationship(foreign_keys=[seller_id], lazy="joined")
     buyer: Mapped[Business] = relationship(foreign_keys=[buyer_id], lazy="joined")
+
+
+def handovers(session: Session, business: Business, other: Business | None = None) -> int:
+    query = select(func.count(Deal.id)).where(
+        Deal.status == "completed",
+        or_(Deal.seller_id == business.id, Deal.buyer_id == business.id),
+    )
+    if other is not None:
+        query = query.where(or_(Deal.seller_id == other.id, Deal.buyer_id == other.id))
+    return session.scalar(query) or 0
 
 
 class DealEvent(Base):

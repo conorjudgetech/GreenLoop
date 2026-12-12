@@ -27,9 +27,11 @@ class UTCDateTime(TypeDecorator):
         return value.replace(tzinfo=UTC) if value else value
 
 
-def as_dict(row) -> dict:
+def as_dict(row, exclude: tuple[str, ...] = ()) -> dict:
     out = {}
     for column in row.__table__.columns:
+        if column.key in exclude:
+            continue
         value = getattr(row, column.key)
         out[column.key] = value.isoformat() if isinstance(value, datetime) else value
     return out

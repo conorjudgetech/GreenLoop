@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app import ai
 from app.agents import after_publish
@@ -13,7 +13,16 @@ from app.config import settings
 from app.db import as_dict, get_session
 from app.deals import amount, available, deal_out
 from app.errors import ApiError, get_or_404, require
-from app.models import AREAS, Business, Category, Listing, apart_km, new_id, utcnow
+from app.models import (
+    AREAS,
+    Business,
+    Category,
+    Listing,
+    apart_km,
+    handovers,
+    new_id,
+    utcnow,
+)
 
 router = APIRouter()
 PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
@@ -26,7 +35,10 @@ def listing_out(listing: Listing, viewer: Business | None = None) -> dict:
     seller = listing.seller
     out["seller"] = {"id": seller.id, "name": seller.name, "area": seller.area}
     if viewer is not None:
+        session = object_session(listing)
         out["distance_km"] = apart_km(viewer, seller)
+        out["seller"]["handovers"] = handovers(session, seller)
+        out["seller"]["partner"] = handovers(session, seller, viewer) > 0
         out["seller"]["lat"], out["seller"]["lon"] = AREAS[seller.area]
     return out
 

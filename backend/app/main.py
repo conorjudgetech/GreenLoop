@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
-from app import account, agents, listings, wants
+from app import account, agents, deals, listings, wants
 from app.config import settings
 from app.db import get_session
 from app.errors import ApiError
@@ -52,5 +52,6 @@ app.include_router(account.router, prefix="/api")
 app.include_router(listings.router, prefix="/api")
 app.include_router(wants.router, prefix="/api")
 app.include_router(agents.router, prefix="/api")
+app.include_router(deals.router, prefix="/api")
 os.makedirs(settings.upload_dir, exist_ok=True)
 app.mount("/api/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")

@@ -103,3 +103,9 @@ def demo(signup, want):
     )
     want(candles, JARS)
     return aine, candles
+
+
+@pytest.fixture
+def agreed(demo, listing):
+    aine, candles = demo
+    return aine, candles, listing(aine)["deals"][0]["id"]
