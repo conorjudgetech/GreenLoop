@@ -8,9 +8,14 @@ from sqlalchemy.orm import Session
 
 from app import ai
 from app.auth import current_business
-from app.db import as_dict, get_session
-from app.errors import get_or_404, require
-from app.models import Business, Category, Listing, Want, apart_km
+from app.db import as_dict, get_or_404, get_session, require
+from app.models import (
+    Business,
+    Category,
+    Listing,
+    Want,
+    apart_km,
+)
 
 router = APIRouter()
 

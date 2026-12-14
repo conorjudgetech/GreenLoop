@@ -8,9 +8,8 @@ from sqlalchemy.pool import StaticPool
 
 from app import auth
 from app.config import settings
-from app.db import get_session
+from app.db import Base, get_session
 from app.main import app
-from app.models import Base
 
 
 @pytest.fixture(autouse=True)

@@ -8,9 +8,8 @@ from fastapi import Depends, Header
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db import get_session
-from app.errors import ApiError
-from app.models import Business, utcnow
+from app.db import ApiError, get_session, utcnow
+from app.models import Business
 
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt
 BCRYPT_MAX_BYTES = 72

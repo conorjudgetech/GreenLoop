@@ -1,7 +1,12 @@
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from app.models import Business, Deal, DealEvent, Listing
+from app.models import (
+    Business,
+    Deal,
+    DealEvent,
+    Listing,
+)
 
 
 def cafe():

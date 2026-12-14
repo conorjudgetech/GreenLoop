@@ -5,7 +5,7 @@ import pytest
 
 from app import auth
 from app.config import settings
-from app.models import utcnow
+from app.db import utcnow
 
 EMAIL = "aine@cafe.example"
 PASSWORD = "harbour-lantern-42"

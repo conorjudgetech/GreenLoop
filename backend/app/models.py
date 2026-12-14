@@ -1,12 +1,11 @@
 import math
-import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import JSON, ForeignKey, String, Text, false, func, or_, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
-from app.db import UTCDateTime
+from app.db import Base, UTCDateTime, new_id, utcnow
 
 AREAS = {
     "Stoneybatter": (53.3530, -6.2840),
@@ -43,18 +42,6 @@ def km_between(a: tuple[float, float], b: tuple[float, float]) -> float:
     dp, dl = p2 - p1, math.radians(lon2 - lon1)
     h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return round(2 * 6371 * math.asin(math.sqrt(h)), 1)
-
-
-def new_id() -> str:
-    return str(uuid.uuid4())
-
-
-def utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
-class Base(DeclarativeBase):
-    pass
 
 
 class Business(Base):

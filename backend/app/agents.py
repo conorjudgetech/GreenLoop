@@ -12,7 +12,13 @@ from app.ai import euro
 from app.auth import current_business
 from app.db import as_dict, get_session
 from app.deals import add_event, amount, available, spent_this_month
-from app.models import OPEN_DEAL, Business, Deal, Listing, Want
+from app.models import (
+    OPEN_DEAL,
+    Business,
+    Deal,
+    Listing,
+    Want,
+)
 from app.wants import Match, find_matches
 
 router = APIRouter()

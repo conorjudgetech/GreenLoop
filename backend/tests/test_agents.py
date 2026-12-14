@@ -5,7 +5,10 @@ from sqlalchemy import select
 
 from app import ai
 from app.agents import Talk, agent_view, check_move, negotiate, rules_summary
-from app.models import Deal, DealEvent
+from app.models import (
+    Deal,
+    DealEvent,
+)
 from tests.conftest import JARS
 
 

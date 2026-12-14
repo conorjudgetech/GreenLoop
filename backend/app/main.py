@@ -12,8 +12,7 @@ from starlette.exceptions import HTTPException
 
 from app import account, agents, deals, listings, wants
 from app.config import settings
-from app.db import get_session
-from app.errors import ApiError
+from app.db import ApiError, get_session
 
 app = FastAPI(title="GreenLoop API")
 

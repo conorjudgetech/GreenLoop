@@ -6,9 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import auth
-from app.db import get_session
-from app.errors import ApiError
-from app.models import Area, Business, Rules
+from app.db import ApiError, get_session
+from app.models import (
+    Area,
+    Business,
+    Rules,
+)
 
 router = APIRouter()
 

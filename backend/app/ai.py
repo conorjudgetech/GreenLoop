@@ -6,7 +6,8 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from app.models import Category, utcnow
+from app.db import utcnow
+from app.models import Category
 
 SIMULATED = "simulated"
 PROMPT_VERSION = "lean-1"

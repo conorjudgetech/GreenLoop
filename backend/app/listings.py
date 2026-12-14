@@ -10,9 +10,8 @@ from app import ai
 from app.agents import after_publish
 from app.auth import current_business
 from app.config import settings
-from app.db import as_dict, get_session
+from app.db import ApiError, as_dict, get_or_404, get_session, new_id, require, utcnow
 from app.deals import amount, available, deal_out
-from app.errors import ApiError, get_or_404, require
 from app.models import (
     AREAS,
     Business,
@@ -20,8 +19,6 @@ from app.models import (
     Listing,
     apart_km,
     handovers,
-    new_id,
-    utcnow,
 )
 
 router = APIRouter()

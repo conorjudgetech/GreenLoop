@@ -1,4 +1,7 @@
-from app.models import Deal, Listing
+from app.models import (
+    Deal,
+    Listing,
+)
 
 
 def act(client, party, deal_id, action, **body):
