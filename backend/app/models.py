@@ -10,7 +10,6 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
-    false,
     func,
     or_,
     select,
@@ -88,11 +87,9 @@ def apart_km(a: Business, b: Business) -> float:
 class Rules(Base):
     __tablename__ = "rules"
     business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id"), primary_key=True)
-    agent_on: Mapped[bool] = mapped_column(default=False, server_default=false())
     floor_percent: Mapped[int] = mapped_column(Integer, default=90)
     monthly_budget_cents: Mapped[int] = mapped_column(Integer, default=0)
     max_distance_km: Mapped[int] = mapped_column(Integer, default=5)
-    charities_first_for_food: Mapped[bool] = mapped_column(default=True)
 
 
 class Listing(Base):

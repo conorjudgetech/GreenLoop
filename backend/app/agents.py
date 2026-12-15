@@ -53,11 +53,8 @@ class Talk:
         return self.want.business
 
     def floor(self, quantity: int) -> int:
-        rules = self.seller.rules
-        food_for_charity = self.listing.category == "food_beverage" and self.buyer.kind == "charity"
-        if food_for_charity and rules.charities_first_for_food:
-            return 0
-        return math.ceil(self.listing.price_cents * quantity * rules.floor_percent / 100)
+        percent = self.seller.rules.floor_percent
+        return math.ceil(self.listing.price_cents * quantity * percent / 100)
 
 
 def red_flag(message: str) -> str | None:
@@ -96,7 +93,7 @@ def check_move(talk: Talk, side: str, move: ai.Move) -> tuple[str, str] | None:
 
 def rules_summary(business: Business, role: str, budget_left: int) -> list[str]:
     rules = business.rules
-    lines = ["Agent: on" if rules.agent_on else "Agent: off, every step by hand"]
+    lines = []
     if role == "seller":
         fixed = rules.floor_percent == 100
         lines.append(
@@ -104,8 +101,6 @@ def rules_summary(business: Business, role: str, budget_left: int) -> list[str]:
             if fixed
             else f"Lowest price: {rules.floor_percent}% of the listed price"
         )
-        if rules.charities_first_for_food:
-            lines.append("Food goes to charities first")
     elif rules.monthly_budget_cents:
         left = euro(max(budget_left, 0))
         lines.append(f"Monthly budget: {euro(rules.monthly_budget_cents)}, {left} left")
@@ -241,9 +236,8 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
 
 def could_agree(db: Session, listing: Listing, match: Match) -> bool:
     buyer = match.business
-    if not (listing.seller.rules.agent_on and buyer.rules.agent_on):
-        return False
-    floor_each = Talk(listing, match.want, match.distance_km, 1, 0).floor(1)
+    talk = Talk(listing, match.want, match.distance_km, 1, 0)
+    floor_each = talk.floor(1)
     budget_left = buyer.rules.monthly_budget_cents - spent_this_month(db, buyer.id)
     return match.want.max_price_cents >= floor_each and budget_left >= floor_each
 
@@ -261,11 +255,9 @@ def after_publish(db: Session, listing: Listing) -> list[Deal]:
 
 
 class RulesIn(BaseModel):
-    agent_on: bool = False
     floor_percent: int = Field(90, ge=50, le=100)
     monthly_budget_cents: int = Field(0, ge=0, le=10_000_000)
     max_distance_km: int = Field(5, ge=1, le=50)
-    charities_first_for_food: bool = True
 
 
 def rules_out(business: Business) -> dict:

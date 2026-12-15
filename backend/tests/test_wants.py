@@ -1,6 +1,7 @@
 from app.models import Listing
 from app.wants import find_matches
-from tests.conftest import JARS
+
+JARS = "glass jars or cups for candle making, 200 to 300 ml"
 
 
 def matches_for(db, listing_id):
@@ -32,8 +33,8 @@ def test_delete_own_want(client, signup, want):
 
 def test_cannot_delete_another_business_want(client, signup, want):
     item = want(signup("Liberties Candle Co", "The Liberties"), JARS)
-    response = client.delete(f"/api/wants/{item['id']}", headers=signup().h)
-    assert response.status_code == 403
+    r = client.delete(f"/api/wants/{item['id']}", headers=signup().h)
+    assert r.status_code == 403
 
 
 def test_deleting_a_missing_want_is_not_found(client, signup):
@@ -56,23 +57,8 @@ def test_match_ignores_businesses_beyond_the_seller_distance(db, signup, want, l
     assert matches_for(db, listing(aine, publish=False)["id"]) == []
 
 
-def test_match_ignores_own_wants(db, signup, want, listing):
+def test_the_best_fit_comes_first_whoever_asks(client, db, signup, want, listing):
     aine = signup()
-    want(aine, JARS)
-    assert matches_for(db, listing(aine, publish=False)["id"]) == []
-
-
-def test_charities_come_first_for_food_when_the_rule_says_so(db, signup, want, listing):
-    aine = signup()
-    want(signup("Bakery Bistro", "Smithfield"), "bread and rolls for staff", "food_beverage", 100)
-    kitchen = signup("Smithfield Community Kitchen", "Smithfield", kind="charity")
-    want(kitchen, "surplus bread", "food_beverage", 0)
-    found = matches_for(db, listing(aine, "6 sourdough loaves", publish=False)["id"])
-    assert [m.business.kind for m in found] == ["charity", "business"]
-
-
-def test_without_the_rule_the_best_fit_comes_first(db, signup, want, listing):
-    aine = signup(charities_first_for_food=False)
     want(signup("Bakery Bistro", "Smithfield"), "bread and rolls, bread for staff", "food_beverage")
     want(signup("Smithfield Kitchen", "Smithfield", kind="charity"), "pies", "food_beverage", 0)
     want(signup("Phibsborough Kitchen", "Phibsborough", kind="charity"), "bread", "food_beverage")

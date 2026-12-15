@@ -41,10 +41,7 @@ def find_matches(db: Session, listing: Listing, limit: int = 3) -> list[Match]:
         Match(by_id[fit.want_id], fit.score, fit.reason, distances[fit.want_id])
         for fit in ai.match(text, [(want.id, want.text) for want in nearby])
     ]
-    charities_first = listing.category == "food_beverage" and seller.rules.charities_first_for_food
-    matches.sort(
-        key=lambda m: (charities_first and m.business.kind != "charity", -m.score, m.distance_km)
-    )
+    matches.sort(key=lambda m: (-m.score, m.distance_km))
     best, seen = [], set()
     for match in matches:
         if match.business.id not in seen:
