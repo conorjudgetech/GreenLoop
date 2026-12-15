@@ -1,6 +1,5 @@
+import time
 from datetime import timedelta
-from time import monotonic
-from typing import Annotated
 
 import bcrypt
 import jwt
@@ -11,9 +10,9 @@ from app.config import settings
 from app.db import ApiError, get_db, utcnow
 from app.models import Business
 
+TOKEN_DAYS = 7
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt
 BCRYPT_MAX_BYTES = 72
-TOKEN_DAYS = 7
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling
 MAX_FAILED_LOGINS = 5
 FAILED_LOGIN_WINDOW_SECONDS = 15 * 60
@@ -21,18 +20,18 @@ failed_logins: dict[str, list[float]] = {}
 
 
 def hash_password(password: str) -> str:
-    salt = bcrypt.gensalt(rounds=settings.bcrypt_rounds)
-    return bcrypt.hashpw(password.encode(), salt).decode()
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=settings.bcrypt_rounds)).decode()
 
 
-def check_password(password: str, password_hash: str) -> bool:
-    if len(password.encode()) > BCRYPT_MAX_BYTES:
+def check_password(password: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(password.encode(), hashed.encode())
+    except ValueError:
         return False
-    return bcrypt.checkpw(password.encode(), password_hash.encode())
 
 
-def make_token(business_id: str) -> str:
-    claims = {"sub": business_id, "exp": utcnow() + timedelta(days=TOKEN_DAYS)}
+def make_token(business_id: str, purpose: str = "session", lifetime=timedelta(days=TOKEN_DAYS)):
+    claims = {"sub": business_id, "purpose": purpose, "exp": utcnow() + lifetime}
     return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
@@ -48,25 +47,23 @@ def read_token(token: str) -> str:
 
 
 def current_business(
-    db: Annotated[Session, Depends(get_db)],
-    authorization: Annotated[str | None, Header()] = None,
+    authorization: str | None = Header(None), db: Session = Depends(get_db)
 ) -> Business:
-    scheme, _, token = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer":
+    if not authorization or not authorization.lower().startswith("bearer "):
         raise ApiError(401, "not_signed_in", "Please sign in.")
-    business = db.get(Business, read_token(token))
+    business = db.get(Business, read_token(authorization[7:]))
     if business is None:
         raise ApiError(401, "not_signed_in", "Please sign in again.")
     return business
 
 
 def check_login_allowed(email: str) -> None:
-    cutoff = monotonic() - FAILED_LOGIN_WINDOW_SECONDS
-    recent = [failed_at for failed_at in failed_logins.get(email, []) if failed_at > cutoff]
+    cutoff = time.monotonic() - FAILED_LOGIN_WINDOW_SECONDS
+    recent = [t for t in failed_logins.get(email, []) if t > cutoff]
     failed_logins[email] = recent
     if len(recent) >= MAX_FAILED_LOGINS:
         raise ApiError(429, "too_many_attempts", "Too many attempts. Try again in 15 minutes.")
 
 
 def record_failed_login(email: str) -> None:
-    failed_logins.setdefault(email, []).append(monotonic())
+    failed_logins.setdefault(email, []).append(time.monotonic())

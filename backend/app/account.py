@@ -1,21 +1,38 @@
-from typing import Annotated, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import auth
+from app.auth import current_business
 from app.db import ApiError, get_db
-from app.models import Area, Business, Rules
+from app.models import (
+    Area,
+    Business,
+    Rules,
+)
 
 router = APIRouter()
 
 
+def business_out(business: Business) -> dict:
+    keys = (
+        "id",
+        "email",
+        "name",
+        "kind",
+        "area",
+    )
+    return {key: getattr(business, key) for key in keys}
+
+
+# See also: https://fastapi.tiangolo.com/tutorial/body-fields/#declare-model-attributes
 class Register(BaseModel):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
     password: str = Field(min_length=8)
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    name: str = Field(min_length=1, max_length=120)
     kind: Literal["business", "charity"] = "business"
     area: Area
 
@@ -28,33 +45,23 @@ class Register(BaseModel):
 
 
 class Login(BaseModel):
-    email: str
-    password: str
-
-
-def business_out(business: Business) -> dict[str, str]:
-    return {
-        "id": business.id,
-        "email": business.email,
-        "name": business.name,
-        "kind": business.kind,
-        "area": business.area,
-    }
+    email: str = Field(max_length=255)
+    password: str = Field(max_length=200)
 
 
 @router.post("/auth/register", status_code=201)
-def register(body: Register, db: Annotated[Session, Depends(get_db)]):
+def register(body: Register, db: Session = Depends(get_db)):
     email = body.email.lower()
     if db.scalar(select(Business).where(Business.email == email)):
         raise ApiError(409, "email_taken", "An account with that email already exists.")
     business = Business(
         email=email,
         password_hash=auth.hash_password(body.password),
-        name=body.name,
+        name=body.name.strip(),
         kind=body.kind,
         area=body.area,
-        rules=Rules(),
     )
+    business.rules = Rules()
     db.add(business)
     db.commit()
     return {"token": auth.make_token(business.id), "business": business_out(business)}
@@ -62,7 +69,7 @@ def register(body: Register, db: Annotated[Session, Depends(get_db)]):
 
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-responses
 @router.post("/auth/login")
-def login(body: Login, db: Annotated[Session, Depends(get_db)]):
+def login(body: Login, db: Session = Depends(get_db)):
     email = body.email.lower()
     auth.check_login_allowed(email)
     business = db.scalar(select(Business).where(Business.email == email))
@@ -74,5 +81,5 @@ def login(body: Login, db: Annotated[Session, Depends(get_db)]):
 
 
 @router.get("/me")
-def me(business: Annotated[Business, Depends(auth.current_business)]):
+def me(business: Business = Depends(current_business)):
     return business_out(business)
