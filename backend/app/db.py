@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import TypeDecorator
 
 from app.config import settings
@@ -31,8 +32,16 @@ class Base(DeclarativeBase):
     pass
 
 
-engine = create_engine(settings.database_url)
-SessionLocal = sessionmaker(engine)
+def make_engine(url: str):
+    # See also: https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#concurrency-threading-pooling-behavior
+    options: dict = {"connect_args": {"check_same_thread": False}}
+    if url in ("sqlite://", "sqlite:///:memory:"):
+        options["poolclass"] = StaticPool
+    return create_engine(url, **options)
+
+
+engine = make_engine(settings.database_url)
+SessionLocal = sessionmaker(engine, expire_on_commit=False)
 
 
 def get_db():

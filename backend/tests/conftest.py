@@ -1,48 +1,36 @@
-from types import SimpleNamespace
+import os
+
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "sqlite://")
+os.environ["BCRYPT_ROUNDS"] = "4"
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
 
-from app import auth
-from app.config import settings
-from app.db import Base, get_db
+from app.db import Base, engine
 from app.main import app
 
 
 @pytest.fixture(autouse=True)
-def fast_password_hashing(monkeypatch):
-    monkeypatch.setattr(settings, "bcrypt_rounds", 4)
+def fresh_db():
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    yield
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+PASSWORD = "harbour-lantern-demo-42"
 
 
 @pytest.fixture(autouse=True)
 def no_failed_logins():
+    from app import auth
+
     auth.failed_logins.clear()
-
-
-# Source: https://sqlmodel.tiangolo.com/tutorial/fastapi/tests/#pytest-fixtures
-@pytest.fixture
-def db():
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    Base.metadata.create_all(engine)
-    with Session(engine) as db:
-        yield db
-    engine.dispose()
-
-
-# Source: https://sqlmodel.tiangolo.com/tutorial/fastapi/tests/#client-fixture
-@pytest.fixture
-def client(db):
-    app.dependency_overrides[get_db] = lambda: db
-    yield TestClient(app)
-    app.dependency_overrides.clear()
-
-
-PASSWORD = "harbour-lantern-42"
 
 
 @pytest.fixture
@@ -50,56 +38,63 @@ def signup(client):
     def make(name="Áine's Café", area="Stoneybatter", kind="business", **rules):
         email = "".join(c for c in name.lower() if c.isalnum()) + "@test.example"
         body = {"email": email, "password": PASSWORD, "name": name, "kind": kind, "area": area}
-        response = client.post("/api/auth/register", json=body)
-        assert response.status_code == 201, response.text
-        headers = {"Authorization": f"Bearer {response.json()['token']}"}
+        r = client.post("/api/auth/register", json=body)
+        assert r.status_code == 201, r.text
+        headers = {"Authorization": f"Bearer {r.json()['token']}"}
         if rules:
             current = client.get("/api/rules", headers=headers).json()
             assert client.put("/api/rules", json={**current, **rules}, headers=headers).is_success
-        return SimpleNamespace(h=headers, **response.json()["business"])
+        return type("Party", (), {"h": headers, "email": email, **r.json()["business"]})
 
     return make
 
 
-JARS = "glass jars or cups for candle making, 200 to 300 ml"
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 
 
 @pytest.fixture
 def listing(client):
     def make(party, text="12 keep cups", publish=True, **changes):
-        response = client.post("/api/listings/draft", data={"text": text}, headers=party.h)
-        assert response.status_code == 201, response.text
-        item = response.json()["drafts"][0]
+        r = client.post("/api/listings/draft", data={"text": text}, headers=party.h)
+        assert r.status_code == 201, r.text
+        item = r.json()["drafts"][0]
         if changes:
-            url = f"/api/listings/{item['id']}"
-            item = client.patch(url, json=changes, headers=party.h).json()
+            item = client.patch(f"/api/listings/{item['id']}", json=changes, headers=party.h).json()
         if not publish:
             return item
-        response = client.post(f"/api/listings/{item['id']}/publish", headers=party.h)
-        assert response.status_code == 200, response.text
-        return response.json()
+        r = client.post(f"/api/listings/{item['id']}/publish", headers=party.h)
+        assert r.status_code == 200, r.text
+        return r.json()
 
     return make
+
+
+@pytest.fixture
+def db():
+    from app.db import SessionLocal
+
+    with SessionLocal() as session:
+        yield session
 
 
 @pytest.fixture
 def want(client):
     def make(party, text, category="packaging_containers", max_price_cents=500):
         body = {"text": text, "category": category, "max_price_cents": max_price_cents}
-        response = client.post("/api/wants", json=body, headers=party.h)
-        assert response.status_code == 201, response.text
-        return response.json()
+        r = client.post("/api/wants", json=body, headers=party.h)
+        assert r.status_code == 201, r.text
+        return r.json()
 
     return make
 
 
+JARS = "glass jars or cups for candle making, 200 to 300 ml"
+
+
 @pytest.fixture
 def demo(signup, want):
-    aine = signup(agent_on=True)
-    candles = signup(
-        "Liberties Candle Co", "The Liberties", agent_on=True, monthly_budget_cents=6000
-    )
+    aine = signup()
+    candles = signup("Liberties Candle Co", "The Liberties", monthly_budget_cents=6000)
     want(candles, JARS)
     return aine, candles
 
@@ -107,4 +102,5 @@ def demo(signup, want):
 @pytest.fixture
 def agreed(demo, listing):
     aine, candles = demo
-    return aine, candles, listing(aine)["deals"][0]["id"]
+    published = listing(aine)
+    return aine, candles, published["deals"][0]["id"]
