@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
@@ -28,7 +27,14 @@ class Match:
 
 def find_matches(db: Session, listing: Listing, limit: int = 3) -> list[Match]:
     seller = listing.seller
-    query = select(Want).where(Want.business_id != seller.id, Want.category == listing.category)
+    query = (
+        select(Want)
+        .join(Want.business)
+        .where(
+            Want.business_id != seller.id,
+            Want.category == listing.category,
+        )
+    )
     distances = {}
     nearby = []
     for want in db.scalars(query):
@@ -57,19 +63,17 @@ class NewWant(BaseModel):
 
 
 @router.get("/wants")
-def list_wants(
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
-):
-    query = select(Want).where(Want.business_id == business.id)
-    return [as_dict(want) for want in db.scalars(query.order_by(Want.created_at.desc()))]
+def list_wants(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    mine = select(Want).where(Want.business_id == business.id)
+    query = mine.order_by(Want.created_at.desc())
+    return [as_dict(want) for want in db.scalars(query)]
 
 
 @router.post("/wants", status_code=201)
 def add_want(
     body: NewWant,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
 ):
     want = Want(business_id=business.id, **body.model_dump())
     db.add(want)
@@ -80,8 +84,8 @@ def add_want(
 @router.delete("/wants/{want_id}", status_code=204)
 def delete_want(
     want_id: str,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
 ):
     want = get_or_404(db, Want, want_id, "That want")
     require(want.business_id == business.id, 403, "not_yours", "That want is not yours.")

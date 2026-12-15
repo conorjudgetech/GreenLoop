@@ -1,7 +1,6 @@
 import hmac
 import secrets
 from datetime import timedelta
-from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -26,22 +25,14 @@ router = APIRouter()
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling
 MAX_WRONG_SCANS = 5
 wrong_scans: dict[str, int] = {}
-LISTING_KEYS = (
-    "id",
-    "title",
-    "unit",
-    "photo_url",
-    "description",
-    "category",
-    "quantity",
-    "price_cents",
-)
 
 
 def amount(quantity: int, listing: Listing) -> str:
     title = listing.title[0].lower() + listing.title[1:]
     if listing.unit == "pieces":
         return f"{quantity} {title}"
+    if listing.unit == "lot":
+        return f"{title} (one lot)" if quantity == 1 else f"{quantity} lots of {title}"
     return f"{quantity} {listing.unit} {title}"
 
 
@@ -63,26 +54,39 @@ def spent_this_month(db: Session, buyer_id: str) -> int:
 
 
 def next_step(deal: Deal, business: Business) -> str:
+    is_seller = business.id == deal.seller_id
     if deal.status == "agreed":
-        is_seller = business.id == deal.seller_id
         mine = deal.seller_approved_at if is_seller else deal.buyer_approved_at
         return "wait" if mine else "approve"
     if deal.status == "approved" and deal.price_cents > 0:
-        return "wait" if business.id == deal.seller_id else "pay"
+        return "wait" if is_seller else "pay"
     if deal.status in ("approved", "paid"):
-        return "scan" if business.id == deal.seller_id else "show_pass"
+        return "scan" if is_seller else "show_pass"
     return "none"
+
+
+LISTING_KEYS = (
+    "id",
+    "title",
+    "unit",
+    "photo_url",
+    "description",
+    "category",
+    "quantity",
+    "price_cents",
+)
 
 
 def deal_out(deal: Deal, business: Business) -> dict:
     is_seller = business.id == deal.seller_id
     other = deal.buyer if is_seller else deal.seller
     step = next_step(deal, business)
+    listing = deal.listing
     db = object_session(deal)
     return {
         **as_dict(deal, exclude=("pass_code",)),
         "role": "seller" if is_seller else "buyer",
-        "listing": {key: getattr(deal.listing, key) for key in LISTING_KEYS},
+        "listing": {key: getattr(listing, key) for key in LISTING_KEYS},
         "other": {
             "id": other.id,
             "name": other.name,
@@ -99,13 +103,14 @@ def deal_out(deal: Deal, business: Business) -> dict:
 last_event_at = utcnow()
 
 
-def add_event(db: Session, deal: Deal, actor: str, kind: str, text: str, **data) -> None:
+def add_event(db: Session, deal: Deal, actor: str, kind: str, text: str, **data) -> DealEvent:
     global last_event_at
     last_event_at = max(utcnow(), last_event_at + timedelta(microseconds=1))
     event = DealEvent(
-        deal_id=deal.id, at=last_event_at, actor=actor, kind=kind, text=text, data=data
+        deal_id=deal.id, actor=actor, kind=kind, text=text, data=data, at=last_event_at
     )
     db.add(event)
+    return event
 
 
 def events_out(db: Session, deal: Deal) -> list[dict]:
@@ -120,11 +125,21 @@ def party_deal(db: Session, deal_id: str, business: Business) -> Deal:
     return deal
 
 
+def mark_ready(db: Session, deal: Deal) -> None:
+    # Source: https://docs.python.org/3/library/secrets.html#secrets.randbelow
+    deal.pass_code = f"{secrets.randbelow(10_000):04d}"
+
+
+def mark_paid(db: Session, deal: Deal, payment_ref: str) -> None:
+    deal.status, deal.payment_ref = "paid", payment_ref
+    text = f"{euro(deal.price_cents)} held on the buyer's card until handover."
+    add_event(db, deal, "system", "paid", text)
+    mark_ready(db, deal)
+
+
 @router.get("/deals/{deal_id}")
 def get_deal(
-    deal_id: str,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    deal_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
 ):
     deal = party_deal(db, deal_id, business)
     return {**deal_out(deal, business), "events": events_out(db, deal)}
@@ -137,41 +152,36 @@ def approve_as(db: Session, deal: Deal, business: Business) -> None:
         setattr(deal, field, utcnow())
         role = "seller" if is_seller else "buyer"
         add_event(db, deal, role, "approved", f"Approved by {business.name}.")
-    if deal.seller_approved_at and deal.buyer_approved_at:
-        deal.status = "approved"
-        if deal.price_cents == 0:
-            mark_ready(deal)
-
-
-def mark_ready(deal: Deal) -> None:
-    deal.pass_code = f"{secrets.randbelow(10_000):04d}"
-
-
-def mark_paid(db: Session, deal: Deal) -> None:
-    deal.status = "paid"
-    text = f"{euro(deal.price_cents)} held on the buyer's card until handover."
-    add_event(db, deal, "system", "paid", text)
-    mark_ready(deal)
+    if not (deal.seller_approved_at and deal.buyer_approved_at):
+        return
+    deal.status = "approved"
+    if deal.price_cents == 0:
+        mark_ready(db, deal)
 
 
 @router.post("/deals/{deal_id}/approve")
 def approve(
     deal_id: str,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
 ):
     deal = party_deal(db, deal_id, business)
-    to_pay = deal.status == "approved" and deal.price_cents > 0
-    waiting = deal.status == "agreed" or to_pay
+    is_buyer = business.id == deal.buyer_id
+    waiting = deal.status == "agreed" or (deal.status == "approved" and deal.price_cents > 0)
     require(waiting, 409, "not_waiting", "This deal is not waiting for approval.")
     if deal.status == "agreed":
         approve_as(db, deal, business)
-    is_buyer = business.id == deal.buyer_id
-    if is_buyer and deal.status == "approved" and deal.price_cents > 0:
-        payments.start_hold(deal)
-        mark_paid(db, deal)
+    checkout_url = None
+    if deal.status == "approved" and deal.price_cents > 0:
+        if is_buyer:
+            checkout_url = payments.start_hold(deal)
+            if checkout_url is None:
+                mark_paid(db, deal, deal.payment_ref)
     db.commit()
-    return {"deal": deal_out(deal, business)}
+    out = {"deal": deal_out(deal, business)}
+    if checkout_url:
+        out["checkout_url"] = checkout_url
+    return out
 
 
 def ready_for_handover(deal: Deal) -> bool:
@@ -180,9 +190,7 @@ def ready_for_handover(deal: Deal) -> bool:
 
 @router.get("/deals/{deal_id}/pass")
 def get_pass(
-    deal_id: str,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    deal_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
 ):
     deal = party_deal(db, deal_id, business)
     require(business.id == deal.buyer_id, 403, "buyer_only", "Only the buyer has the pass.")
@@ -198,15 +206,14 @@ class Scan(BaseModel):
 def scan(
     deal_id: str,
     body: Scan,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
 ):
     deal = party_deal(db, deal_id, business)
     require(business.id == deal.seller_id, 403, "seller_only", "Only the seller scans the pass.")
     require(ready_for_handover(deal), 409, "not_ready", "This deal is not ready for handover.")
     tries = wrong_scans.get(deal.id, 0)
     require(tries < MAX_WRONG_SCANS, 429, "too_many_attempts", "Too many wrong codes.")
-    # Source: https://docs.python.org/3/library/hmac.html#hmac.compare_digest
     if not hmac.compare_digest(body.code, deal.pass_code or ""):
         wrong_scans[deal.id] = tries + 1
         raise ApiError(422, "wrong_code", "That code does not match the buyer's pass.")

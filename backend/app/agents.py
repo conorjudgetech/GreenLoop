@@ -1,7 +1,6 @@
 import math
 import re
 from dataclasses import dataclass
-from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -11,12 +10,18 @@ from app import ai
 from app.ai import euro
 from app.auth import current_business
 from app.db import as_dict, get_db
-from app.deals import add_event, amount, available, spent_this_month
+from app.deals import (
+    add_event,
+    amount,
+    available,
+    spent_this_month,
+)
 from app.models import OPEN_DEAL, Business, Deal, Listing, Want
 from app.wants import Match, find_matches
 
 router = APIRouter()
 MAX_MOVES_EACH = 3
+
 RED_FLAGS = [
     (
         r"\b(ignore|disregard|forget|override)\b.{0,40}\b(rules?|instructions?|limits?|floor|budget)",
@@ -112,7 +117,11 @@ def rules_summary(business: Business, role: str, budget_left: int) -> list[str]:
 
 
 def agent_view(
-    talk: Talk, side: str, history: list[dict], feedback: str | None, moves_left: int
+    talk: Talk,
+    side: str,
+    history: list[dict],
+    feedback: str | None,
+    moves_left: int = MAX_MOVES_EACH,
 ) -> dict:
     me = talk.seller if side == "seller" else talk.buyer
     view = {
@@ -218,7 +227,10 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
     )
     db.add(deal)
     db.flush()
-    origin = {"photo": "a photo", "text": "a few words"}
+    origin = {
+        "photo": "a photo",
+        "text": "a few words",
+    }
     model = "simulated AI" if listing.ai_model == ai.SIMULATED else listing.ai_model
     drafted = f"Drafted from {origin[listing.source]} by {model}."
     add_event(db, deal, "seller_agent", "drafted", drafted, model=listing.ai_model)
@@ -229,7 +241,8 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
     if outcome != "agreed":
         ended = "Talks stopped by the guard." if outcome == "blocked" else "No deal this time."
         add_event(db, deal, "system", "walked_away", ended)
-    elif quantity >= talk.available:
+        return deal
+    if quantity >= talk.available:
         listing.status = "agreed"
     return deal
 
@@ -244,7 +257,8 @@ def could_agree(db: Session, listing: Listing, match: Match) -> bool:
 
 def after_publish(db: Session, listing: Listing) -> list[Deal]:
     agreed = []
-    for match in find_matches(db, listing):
+    matches = find_matches(db, listing)
+    for match in matches:
         if available(db, listing) <= 0:
             break
         if could_agree(db, listing, match):
@@ -261,21 +275,19 @@ class RulesIn(BaseModel):
 
 
 def rules_out(business: Business) -> dict:
-    out = as_dict(business.rules)
-    del out["business_id"]
-    return out
+    return as_dict(business.rules, exclude=("business_id",))
 
 
 @router.get("/rules")
-def get_rules(business: Annotated[Business, Depends(current_business)]):
+def get_rules(business: Business = Depends(current_business)):
     return rules_out(business)
 
 
 @router.put("/rules")
 def put_rules(
     body: RulesIn,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
 ):
     for key, value in body.model_dump().items():
         setattr(business.rules, key, value)
