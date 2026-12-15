@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException
 
 from app import account, agents, deals, listings, wants
 from app.config import settings
-from app.db import ApiError, get_session
+from app.db import ApiError, get_db
 
 app = FastAPI(title="GreenLoop API")
 
@@ -42,8 +42,8 @@ def invalid_input(request: Request, exc: RequestValidationError) -> JSONResponse
 
 
 @app.get("/api/health")
-def health(session: Annotated[Session, Depends(get_session)]) -> dict[str, str]:
-    session.execute(text("SELECT 1"))
+def health(db: Annotated[Session, Depends(get_db)]) -> dict[str, str]:
+    db.execute(text("SELECT 1"))
     return {"status": "ok"}
 
 

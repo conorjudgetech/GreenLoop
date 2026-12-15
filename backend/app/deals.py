@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, object_session
 from app import payments
 from app.ai import euro
 from app.auth import current_business
-from app.db import ApiError, as_dict, get_or_404, get_session, require, utcnow
+from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
 from app.models import (
     OPEN_DEAL,
     Business,
@@ -45,21 +45,21 @@ def amount(quantity: int, listing: Listing) -> str:
     return f"{quantity} {listing.unit} {title}"
 
 
-def available(session: Session, listing: Listing) -> int:
+def available(db: Session, listing: Listing) -> int:
     taken = select(func.coalesce(func.sum(Deal.quantity), 0)).where(
         Deal.listing_id == listing.id, Deal.status.in_(OPEN_DEAL)
     )
-    return listing.quantity - session.scalar(taken)
+    return listing.quantity - db.scalar(taken)
 
 
-def spent_this_month(session: Session, buyer_id: str) -> int:
+def spent_this_month(db: Session, buyer_id: str) -> int:
     month_start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     spent = select(func.coalesce(func.sum(Deal.price_cents), 0)).where(
         Deal.buyer_id == buyer_id,
         Deal.created_at >= month_start,
         Deal.status.in_((*OPEN_DEAL, "completed")),
     )
-    return session.scalar(spent)
+    return db.scalar(spent)
 
 
 def next_step(deal: Deal, business: Business) -> str:
@@ -78,7 +78,7 @@ def deal_out(deal: Deal, business: Business) -> dict:
     is_seller = business.id == deal.seller_id
     other = deal.buyer if is_seller else deal.seller
     step = next_step(deal, business)
-    session = object_session(deal)
+    db = object_session(deal)
     return {
         **as_dict(deal, exclude=("pass_code",)),
         "role": "seller" if is_seller else "buyer",
@@ -88,8 +88,8 @@ def deal_out(deal: Deal, business: Business) -> dict:
             "name": other.name,
             "area": other.area,
             "distance_km": apart_km(business, other),
-            "handovers": handovers(session, other),
-            "partner": handovers(session, other, business) > 0,
+            "handovers": handovers(db, other),
+            "partner": handovers(db, other, business) > 0,
         },
         "needs_you": step in ("approve", "pay"),
         "next": step,
@@ -99,22 +99,22 @@ def deal_out(deal: Deal, business: Business) -> dict:
 last_event_at = utcnow()
 
 
-def add_event(session: Session, deal: Deal, actor: str, kind: str, text: str, **data) -> None:
+def add_event(db: Session, deal: Deal, actor: str, kind: str, text: str, **data) -> None:
     global last_event_at
     last_event_at = max(utcnow(), last_event_at + timedelta(microseconds=1))
     event = DealEvent(
         deal_id=deal.id, at=last_event_at, actor=actor, kind=kind, text=text, data=data
     )
-    session.add(event)
+    db.add(event)
 
 
-def events_out(session: Session, deal: Deal) -> list[dict]:
+def events_out(db: Session, deal: Deal) -> list[dict]:
     query = select(DealEvent).where(DealEvent.deal_id == deal.id).order_by(DealEvent.at)
-    return [as_dict(event) for event in session.scalars(query)]
+    return [as_dict(event) for event in db.scalars(query)]
 
 
-def party_deal(session: Session, deal_id: str, business: Business) -> Deal:
-    deal = get_or_404(session, Deal, deal_id, "That deal")
+def party_deal(db: Session, deal_id: str, business: Business) -> Deal:
+    deal = get_or_404(db, Deal, deal_id, "That deal")
     is_party = business.id in (deal.seller_id, deal.buyer_id)
     require(is_party, 403, "not_yours", "That deal is not yours.")
     return deal
@@ -124,19 +124,19 @@ def party_deal(session: Session, deal_id: str, business: Business) -> Deal:
 def get_deal(
     deal_id: str,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    deal = party_deal(session, deal_id, business)
-    return {**deal_out(deal, business), "events": events_out(session, deal)}
+    deal = party_deal(db, deal_id, business)
+    return {**deal_out(deal, business), "events": events_out(db, deal)}
 
 
-def approve_as(session: Session, deal: Deal, business: Business) -> None:
+def approve_as(db: Session, deal: Deal, business: Business) -> None:
     is_seller = business.id == deal.seller_id
     field = "seller_approved_at" if is_seller else "buyer_approved_at"
     if not getattr(deal, field):
         setattr(deal, field, utcnow())
         role = "seller" if is_seller else "buyer"
-        add_event(session, deal, role, "approved", f"Approved by {business.name}.")
+        add_event(db, deal, role, "approved", f"Approved by {business.name}.")
     if deal.seller_approved_at and deal.buyer_approved_at:
         deal.status = "approved"
         if deal.price_cents == 0:
@@ -147,10 +147,10 @@ def mark_ready(deal: Deal) -> None:
     deal.pass_code = f"{secrets.randbelow(10_000):04d}"
 
 
-def mark_paid(session: Session, deal: Deal) -> None:
+def mark_paid(db: Session, deal: Deal) -> None:
     deal.status = "paid"
     text = f"{euro(deal.price_cents)} held on the buyer's card until handover."
-    add_event(session, deal, "system", "paid", text)
+    add_event(db, deal, "system", "paid", text)
     mark_ready(deal)
 
 
@@ -158,19 +158,19 @@ def mark_paid(session: Session, deal: Deal) -> None:
 def approve(
     deal_id: str,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    deal = party_deal(session, deal_id, business)
+    deal = party_deal(db, deal_id, business)
     to_pay = deal.status == "approved" and deal.price_cents > 0
     waiting = deal.status == "agreed" or to_pay
     require(waiting, 409, "not_waiting", "This deal is not waiting for approval.")
     if deal.status == "agreed":
-        approve_as(session, deal, business)
+        approve_as(db, deal, business)
     is_buyer = business.id == deal.buyer_id
     if is_buyer and deal.status == "approved" and deal.price_cents > 0:
         payments.start_hold(deal)
-        mark_paid(session, deal)
-    session.commit()
+        mark_paid(db, deal)
+    db.commit()
     return {"deal": deal_out(deal, business)}
 
 
@@ -182,9 +182,9 @@ def ready_for_handover(deal: Deal) -> bool:
 def get_pass(
     deal_id: str,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    deal = party_deal(session, deal_id, business)
+    deal = party_deal(db, deal_id, business)
     require(business.id == deal.buyer_id, 403, "buyer_only", "Only the buyer has the pass.")
     require(ready_for_handover(deal), 409, "no_pass", "The pass is ready once the deal is.")
     return {"code": deal.pass_code, "scan_url": f"/scan/{deal.id}?code={deal.pass_code}"}
@@ -199,9 +199,9 @@ def scan(
     deal_id: str,
     body: Scan,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    deal = party_deal(session, deal_id, business)
+    deal = party_deal(db, deal_id, business)
     require(business.id == deal.seller_id, 403, "seller_only", "Only the seller scans the pass.")
     require(ready_for_handover(deal), 409, "not_ready", "This deal is not ready for handover.")
     tries = wrong_scans.get(deal.id, 0)
@@ -218,6 +218,6 @@ def scan(
         listing.weight_kg = round(listing.weight_kg - deal.weight_kg, 2)
         listing.quantity -= deal.quantity
     paid = f" {euro(deal.price_cents)} paid to {deal.seller.name}." if deal.price_cents else ""
-    add_event(session, deal, "seller", "handed_over", f"Handed over and scanned.{paid}")
-    session.commit()
+    add_event(db, deal, "seller", "handed_over", f"Handed over and scanned.{paid}")
+    db.commit()
     return deal_out(deal, business)

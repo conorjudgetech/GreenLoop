@@ -10,15 +10,9 @@ from sqlalchemy.orm import Session
 from app import ai
 from app.ai import euro
 from app.auth import current_business
-from app.db import as_dict, get_session
+from app.db import as_dict, get_db
 from app.deals import add_event, amount, available, spent_this_month
-from app.models import (
-    OPEN_DEAL,
-    Business,
-    Deal,
-    Listing,
-    Want,
-)
+from app.models import OPEN_DEAL, Business, Deal, Listing, Want
 from app.wants import Match, find_matches
 
 router = APIRouter()
@@ -205,14 +199,14 @@ def negotiate(talk: Talk) -> tuple[str, list[tuple], ai.Move | None]:
     return "walked_away", events, None
 
 
-def run_talk(session: Session, listing: Listing, match: Match) -> Deal:
+def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
     buyer = match.business
     talk = Talk(
         listing=listing,
         want=match.want,
         distance_km=match.distance_km,
-        available=available(session, listing),
-        budget_left=buyer.rules.monthly_budget_cents - spent_this_month(session, buyer.id),
+        available=available(db, listing),
+        budget_left=buyer.rules.monthly_budget_cents - spent_this_month(db, buyer.id),
     )
     outcome, events, terms = negotiate(talk)
     quantity = terms.quantity if terms else talk.available
@@ -227,40 +221,40 @@ def run_talk(session: Session, listing: Listing, match: Match) -> Deal:
         pickup_at=terms.pickup_at if terms else None,
         status="agreed" if outcome == "agreed" else "cancelled",
     )
-    session.add(deal)
-    session.flush()
+    db.add(deal)
+    db.flush()
     origin = {"photo": "a photo", "text": "a few words"}
     model = "simulated AI" if listing.ai_model == ai.SIMULATED else listing.ai_model
     drafted = f"Drafted from {origin[listing.source]} by {model}."
-    add_event(session, deal, "seller_agent", "drafted", drafted, model=listing.ai_model)
+    add_event(db, deal, "seller_agent", "drafted", drafted, model=listing.ai_model)
     matched = f"Matched with {buyer.name}, {match.distance_km} km away. {match.reason}."
-    add_event(session, deal, "system", "matched", matched.replace("..", "."), score=match.score)
+    add_event(db, deal, "system", "matched", matched.replace("..", "."), score=match.score)
     for actor, kind, text, data in events:
-        add_event(session, deal, actor, kind, text, **data)
+        add_event(db, deal, actor, kind, text, **data)
     if outcome != "agreed":
         ended = "Talks stopped by the guard." if outcome == "blocked" else "No deal this time."
-        add_event(session, deal, "system", "walked_away", ended)
+        add_event(db, deal, "system", "walked_away", ended)
     elif quantity >= talk.available:
         listing.status = "agreed"
     return deal
 
 
-def could_agree(session: Session, listing: Listing, match: Match) -> bool:
+def could_agree(db: Session, listing: Listing, match: Match) -> bool:
     buyer = match.business
     if not (listing.seller.rules.agent_on and buyer.rules.agent_on):
         return False
     floor_each = Talk(listing, match.want, match.distance_km, 1, 0).floor(1)
-    budget_left = buyer.rules.monthly_budget_cents - spent_this_month(session, buyer.id)
+    budget_left = buyer.rules.monthly_budget_cents - spent_this_month(db, buyer.id)
     return match.want.max_price_cents >= floor_each and budget_left >= floor_each
 
 
-def after_publish(session: Session, listing: Listing) -> list[Deal]:
+def after_publish(db: Session, listing: Listing) -> list[Deal]:
     agreed = []
-    for match in find_matches(session, listing):
-        if available(session, listing) <= 0:
+    for match in find_matches(db, listing):
+        if available(db, listing) <= 0:
             break
-        if could_agree(session, listing, match):
-            deal = run_talk(session, listing, match)
+        if could_agree(db, listing, match):
+            deal = run_talk(db, listing, match)
             if deal.status in OPEN_DEAL:
                 agreed.append(deal)
     return agreed
@@ -289,9 +283,9 @@ def get_rules(business: Annotated[Business, Depends(current_business)]):
 def put_rules(
     body: RulesIn,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     for key, value in body.model_dump().items():
         setattr(business.rules, key, value)
-    session.commit()
+    db.commit()
     return rules_out(business)

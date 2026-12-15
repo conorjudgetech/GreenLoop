@@ -132,14 +132,14 @@ class Deal(Base):
     buyer: Mapped[Business] = relationship(foreign_keys=[buyer_id], lazy="joined")
 
 
-def handovers(session: Session, business: Business, other: Business | None = None) -> int:
+def handovers(db: Session, business: Business, other: Business | None = None) -> int:
     query = select(func.count(Deal.id)).where(
         Deal.status == "completed",
         or_(Deal.seller_id == business.id, Deal.buyer_id == business.id),
     )
     if other is not None:
         query = query.where(or_(Deal.seller_id == other.id, Deal.buyer_id == other.id))
-    return session.scalar(query) or 0
+    return db.scalar(query) or 0
 
 
 class DealEvent(Base):

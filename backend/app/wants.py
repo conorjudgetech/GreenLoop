@@ -8,14 +8,8 @@ from sqlalchemy.orm import Session
 
 from app import ai
 from app.auth import current_business
-from app.db import as_dict, get_or_404, get_session, require
-from app.models import (
-    Business,
-    Category,
-    Listing,
-    Want,
-    apart_km,
-)
+from app.db import as_dict, get_db, get_or_404, require
+from app.models import Business, Category, Listing, Want, apart_km
 
 router = APIRouter()
 
@@ -32,12 +26,12 @@ class Match:
         return self.want.business
 
 
-def find_matches(session: Session, listing: Listing, limit: int = 3) -> list[Match]:
+def find_matches(db: Session, listing: Listing, limit: int = 3) -> list[Match]:
     seller = listing.seller
     query = select(Want).where(Want.business_id != seller.id, Want.category == listing.category)
     distances = {}
     nearby = []
-    for want in session.scalars(query):
+    for want in db.scalars(query):
         distances[want.id] = apart_km(seller, want.business)
         if distances[want.id] <= seller.rules.max_distance_km:
             nearby.append(want)
@@ -68,21 +62,21 @@ class NewWant(BaseModel):
 @router.get("/wants")
 def list_wants(
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     query = select(Want).where(Want.business_id == business.id)
-    return [as_dict(want) for want in session.scalars(query.order_by(Want.created_at.desc()))]
+    return [as_dict(want) for want in db.scalars(query.order_by(Want.created_at.desc()))]
 
 
 @router.post("/wants", status_code=201)
 def add_want(
     body: NewWant,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     want = Want(business_id=business.id, **body.model_dump())
-    session.add(want)
-    session.commit()
+    db.add(want)
+    db.commit()
     return as_dict(want)
 
 
@@ -90,10 +84,10 @@ def add_want(
 def delete_want(
     want_id: str,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    want = get_or_404(session, Want, want_id, "That want")
+    want = get_or_404(db, Want, want_id, "That want")
     require(want.business_id == business.id, 403, "not_yours", "That want is not yours.")
-    session.delete(want)
-    session.commit()
+    db.delete(want)
+    db.commit()
     return Response(status_code=204)

@@ -10,7 +10,7 @@ from app import ai
 from app.agents import after_publish
 from app.auth import current_business
 from app.config import settings
-from app.db import ApiError, as_dict, get_or_404, get_session, new_id, require, utcnow
+from app.db import ApiError, as_dict, get_db, get_or_404, new_id, require, utcnow
 from app.deals import amount, available, deal_out
 from app.models import (
     AREAS,
@@ -32,16 +32,16 @@ def listing_out(listing: Listing, viewer: Business | None = None) -> dict:
     seller = listing.seller
     out["seller"] = {"id": seller.id, "name": seller.name, "area": seller.area}
     if viewer is not None:
-        session = object_session(listing)
+        db = object_session(listing)
         out["distance_km"] = apart_km(viewer, seller)
-        out["seller"]["handovers"] = handovers(session, seller)
-        out["seller"]["partner"] = handovers(session, seller, viewer) > 0
+        out["seller"]["handovers"] = handovers(db, seller)
+        out["seller"]["partner"] = handovers(db, seller, viewer) > 0
         out["seller"]["lat"], out["seller"]["lon"] = AREAS[seller.area]
     return out
 
 
-def own_listing(session: Session, listing_id: str, business: Business) -> Listing:
-    listing = get_or_404(session, Listing, listing_id, "That listing")
+def own_listing(db: Session, listing_id: str, business: Business) -> Listing:
+    listing = get_or_404(db, Listing, listing_id, "That listing")
     require(listing.seller_id == business.id, 403, "not_yours", "That listing is not yours.")
     return listing
 
@@ -64,7 +64,7 @@ def save_photo(photo: UploadFile) -> str:
 
 
 def make_drafts(
-    session: Session,
+    db: Session,
     seller: Business,
     items: list[ai.Item],
     source: str,
@@ -96,16 +96,16 @@ def make_drafts(
             listing.quantity, listing.unit = 1, "lot"
         listing.suggested_low_cents, listing.suggested_high_cents = low, high
         listing.price_cents = low if stated is not None else ai.round_50((low + high) / 2)
-        session.add(listing)
+        db.add(listing)
         drafts.append(listing)
-    session.commit()
+    db.commit()
     return drafts
 
 
 @router.post("/listings/draft", status_code=201)
 def draft(
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
     photo: Annotated[UploadFile | None, File()] = None,
     text: Annotated[str, Form(max_length=2000)] = "",
 ):
@@ -114,7 +114,7 @@ def draft(
     items, model = ai.draft(text.strip(), (photo.filename or "") if photo else "")
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
     source = "photo" if photo else "text"
-    drafts = make_drafts(session, business, items, source, model, photo_url, text)
+    drafts = make_drafts(db, business, items, source, model, photo_url, text)
     return {"drafts": [listing_out(listing) for listing in drafts]}
 
 
@@ -132,19 +132,17 @@ def change_listing(
     listing_id: str,
     body: ListingChange,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    listing = own_listing(session, listing_id, business)
-    editable = (
-        listing.status in ("draft", "live") and available(session, listing) == listing.quantity
-    )
+    listing = own_listing(db, listing_id, business)
+    editable = listing.status in ("draft", "live") and available(db, listing) == listing.quantity
     require(editable, 409, "not_editable", "Only a draft or live listing with no deal can change.")
     changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     if "quantity" in changes:
         listing.weight_kg = round(listing.weight_kg * changes["quantity"] / listing.quantity, 2)
     for key, value in changes.items():
         setattr(listing, key, value)
-    session.commit()
+    db.commit()
     return listing_out(listing)
 
 
@@ -152,13 +150,13 @@ def change_listing(
 def publish(
     listing_id: str,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    listing = own_listing(session, listing_id, business)
+    listing = own_listing(db, listing_id, business)
     require(listing.status == "draft", 409, "not_draft", "This listing is already published.")
     listing.status, listing.published_at = "live", utcnow()
-    deals = after_publish(session, listing)
-    session.commit()
+    deals = after_publish(db, listing)
+    db.commit()
     return {"listing": listing_out(listing), "deals": [deal_out(deal, business) for deal in deals]}
 
 
@@ -166,22 +164,20 @@ def publish(
 def withdraw(
     listing_id: str,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    listing = own_listing(session, listing_id, business)
-    allowed = (
-        listing.status in ("draft", "live") and available(session, listing) == listing.quantity
-    )
+    listing = own_listing(db, listing_id, business)
+    allowed = listing.status in ("draft", "live") and available(db, listing) == listing.quantity
     require(allowed, 409, "cannot_withdraw", "This listing has a deal. Cancel the deal first.")
     listing.status = "withdrawn"
-    session.commit()
+    db.commit()
     return listing_out(listing)
 
 
 @router.get("/listings")
 def browse(
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
     q: str = "",
     category: str | None = None,
 ):
@@ -191,7 +187,7 @@ def browse(
         query = query.where(or_(Listing.title.ilike(pattern), Listing.description.ilike(pattern)))
     if category:
         query = query.where(Listing.category == category)
-    listings = session.scalars(query.order_by(Listing.published_at.desc()))
+    listings = db.scalars(query.order_by(Listing.published_at.desc()))
     return [listing_out(x, business) for x in listings]
 
 
@@ -199,17 +195,17 @@ def browse(
 def get_listing(
     listing_id: str,
     business: Annotated[Business, Depends(current_business)],
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
 ):
-    listing = get_or_404(session, Listing, listing_id, "That listing")
+    listing = get_or_404(db, Listing, listing_id, "That listing")
     if listing.seller_id != business.id and listing.status in ("draft", "withdrawn"):
         raise ApiError(404, "not_found", "That listing was not found.")
     return listing_out(listing, business)
 
 
 @router.get("/public/listings/{listing_id}")
-def public_listing(listing_id: str, session: Annotated[Session, Depends(get_session)]):
-    listing = get_or_404(session, Listing, listing_id, "That listing")
+def public_listing(listing_id: str, db: Annotated[Session, Depends(get_db)]):
+    listing = get_or_404(db, Listing, listing_id, "That listing")
     if listing.status != "live":
         raise ApiError(404, "not_found", "That listing was not found.")
     keys = ("id", "title", "description", "quantity", "unit", "price_cents", "photo_url")

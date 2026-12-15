@@ -6,12 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import auth
-from app.db import ApiError, get_session
-from app.models import (
-    Area,
-    Business,
-    Rules,
-)
+from app.db import ApiError, get_db
+from app.models import Area, Business, Rules
 
 router = APIRouter()
 
@@ -47,9 +43,9 @@ def business_out(business: Business) -> dict[str, str]:
 
 
 @router.post("/auth/register", status_code=201)
-def register(body: Register, session: Annotated[Session, Depends(get_session)]):
+def register(body: Register, db: Annotated[Session, Depends(get_db)]):
     email = body.email.lower()
-    if session.scalar(select(Business).where(Business.email == email)):
+    if db.scalar(select(Business).where(Business.email == email)):
         raise ApiError(409, "email_taken", "An account with that email already exists.")
     business = Business(
         email=email,
@@ -59,17 +55,17 @@ def register(body: Register, session: Annotated[Session, Depends(get_session)]):
         area=body.area,
         rules=Rules(),
     )
-    session.add(business)
-    session.commit()
+    db.add(business)
+    db.commit()
     return {"token": auth.make_token(business.id), "business": business_out(business)}
 
 
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-responses
 @router.post("/auth/login")
-def login(body: Login, session: Annotated[Session, Depends(get_session)]):
+def login(body: Login, db: Annotated[Session, Depends(get_db)]):
     email = body.email.lower()
     auth.check_login_allowed(email)
-    business = session.scalar(select(Business).where(Business.email == email))
+    business = db.scalar(select(Business).where(Business.email == email))
     if business is None or not auth.check_password(body.password, business.password_hash):
         auth.record_failed_login(email)
         raise ApiError(401, "wrong_login", "That email and password do not match.")

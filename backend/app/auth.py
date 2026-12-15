@@ -8,7 +8,7 @@ from fastapi import Depends, Header
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db import ApiError, get_session, utcnow
+from app.db import ApiError, get_db, utcnow
 from app.models import Business
 
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt
@@ -48,13 +48,13 @@ def read_token(token: str) -> str:
 
 
 def current_business(
-    session: Annotated[Session, Depends(get_session)],
+    db: Annotated[Session, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
 ) -> Business:
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer":
         raise ApiError(401, "not_signed_in", "Please sign in.")
-    business = session.get(Business, read_token(token))
+    business = db.get(Business, read_token(token))
     if business is None:
         raise ApiError(401, "not_signed_in", "Please sign in again.")
     return business

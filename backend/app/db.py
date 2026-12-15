@@ -1,5 +1,4 @@
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, create_engine
@@ -36,9 +35,9 @@ engine = create_engine(settings.database_url)
 SessionLocal = sessionmaker(engine)
 
 
-def get_session() -> Iterator[Session]:
-    with SessionLocal() as session:
-        yield session
+def get_db():
+    with SessionLocal() as db:
+        yield db
 
 
 class ApiError(Exception):
@@ -47,8 +46,8 @@ class ApiError(Exception):
         self.status, self.code, self.message = status, code, message
 
 
-def get_or_404(session: Session, model, item_id: str, what: str = "That item"):
-    item = session.get(model, item_id)
+def get_or_404(db: Session, model, item_id: str, what: str = "That item"):
+    item = db.get(model, item_id)
     if item is None:
         raise ApiError(404, "not_found", f"{what} was not found.")
     return item

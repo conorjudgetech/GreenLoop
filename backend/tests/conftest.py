@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from app import auth
 from app.config import settings
-from app.db import Base, get_session
+from app.db import Base, get_db
 from app.main import app
 
 
@@ -24,20 +24,20 @@ def no_failed_logins():
 
 # Source: https://sqlmodel.tiangolo.com/tutorial/fastapi/tests/#pytest-fixtures
 @pytest.fixture
-def session():
+def db():
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     Base.metadata.create_all(engine)
-    with Session(engine) as session:
-        yield session
+    with Session(engine) as db:
+        yield db
     engine.dispose()
 
 
 # Source: https://sqlmodel.tiangolo.com/tutorial/fastapi/tests/#client-fixture
 @pytest.fixture
-def client(session):
-    app.dependency_overrides[get_session] = lambda: session
+def client(db):
+    app.dependency_overrides[get_db] = lambda: db
     yield TestClient(app)
     app.dependency_overrides.clear()
 

@@ -22,10 +22,10 @@ def test_registering_returns_the_new_business(client):
     assert business["kind"] == "business"
 
 
-def test_the_password_is_stored_as_a_hash(client, session):
+def test_the_password_is_stored_as_a_hash(client, db):
     client.post("/api/auth/register", json=BODY)
 
-    password_hash = session.scalar(select(Business.password_hash))
+    password_hash = db.scalar(select(Business.password_hash))
     assert password_hash != BODY["password"]
     assert check_password(BODY["password"], password_hash)
 

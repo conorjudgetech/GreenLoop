@@ -1,7 +1,4 @@
-from app.models import (
-    Deal,
-    Listing,
-)
+from app.models import Deal, Listing
 
 
 def act(client, party, deal_id, action, **body):
@@ -96,13 +93,13 @@ def test_the_pass_is_for_the_buyer_once_the_deal_is_ready(client, agreed):
     assert body["scan_url"] == f"/scan/{deal_id}?code={body['code']}"
 
 
-def test_scanning_the_right_code_completes_the_deal(client, session, agreed):
+def test_scanning_the_right_code_completes_the_deal(client, db, agreed):
     aine, candles, deal_id = agreed
     approve_both(client, aine, candles, deal_id)
     body = act(client, aine, deal_id, "scan", code=pass_code(client, candles, deal_id)).json()
     assert body["status"] == "completed" and body["completed_at"]
-    deal = session.get(Deal, deal_id)
-    assert session.get(Listing, deal.listing_id).status == "closed"
+    deal = db.get(Deal, deal_id)
+    assert db.get(Listing, deal.listing_id).status == "closed"
     seen = detail(client, candles, deal_id)
     assert (seen["status"], seen["events"][-1]["kind"]) == ("completed", "handed_over")
     assert seen["events"][-1]["text"] == "Handed over and scanned. €54.00 paid to Áine's Café."
