@@ -1,5 +1,3 @@
-from typing import Annotated
-
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
@@ -14,6 +12,7 @@ from app.models import (
     AREAS,
     Business,
     Category,
+    Deal,
     Listing,
     Photo,
     apart_km,
@@ -82,6 +81,8 @@ def make_drafts(
 ) -> list[Listing]:
     drafts = []
     for item in items:
+        stated = ai.stated_price(said, item.quantity) if len(items) == 1 else None
+        low, high = (stated, stated) if stated is not None else ai.known_price(item)
         listing = Listing(
             seller_id=seller.id,
             title=item.title,
@@ -95,8 +96,6 @@ def make_drafts(
             ai_model=model,
             prompt_version=ai.PROMPT_VERSION,
         )
-        stated = ai.stated_price(said, item.quantity) if len(items) == 1 else None
-        low, high = (stated, stated) if stated is not None else ai.known_price(item)
         if 0 < (low + high) / 2 < 100 and listing.quantity > 1:
             low, high = low * listing.quantity, high * listing.quantity
             counted = amount(listing.quantity, listing)
@@ -110,12 +109,13 @@ def make_drafts(
     return drafts
 
 
+# Source: https://fastapi.tiangolo.com/tutorial/request-forms-and-files/#define-file-and-form-parameters
 @router.post("/listings/draft", status_code=201)
 def draft(
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
-    photo: Annotated[UploadFile | None, File()] = None,
-    text: Annotated[str, Form(max_length=2000)] = "",
+    photo: UploadFile | None = File(None),
+    text: str = Form("", max_length=2000),
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
 ):
     require(bool(photo or text.strip()), 422, "nothing_to_draft", "Add a photo or a line of text.")
     photo_url = None
@@ -125,7 +125,43 @@ def draft(
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
     source = "photo" if photo else "text"
     drafts = make_drafts(db, business, items, source, model, photo_url, text)
-    return {"drafts": [listing_out(listing) for listing in drafts]}
+    return {"drafts": [listing_out(x) for x in drafts]}
+
+
+@router.get("/listings")
+def list_listings(
+    q: str = "",
+    category: str | None = None,
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    query = (
+        select(Listing)
+        .join(Listing.seller)
+        .where(
+            Listing.status == "live",
+            Listing.seller_id != business.id,
+        )
+    )
+    if q.strip():
+        pattern = f"%{q.strip()}%"
+        query = query.where(or_(Listing.title.ilike(pattern), Listing.description.ilike(pattern)))
+    if category:
+        query = query.where(Listing.category == category)
+    listings = db.scalars(query.order_by(Listing.published_at.desc()))
+    return [listing_out(x, business) for x in listings]
+
+
+@router.get("/listings/{listing_id}")
+def get_listing(
+    listing_id: str,
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    listing = get_or_404(db, Listing, listing_id, "That listing")
+    if listing.seller_id != business.id and listing.status in ("draft", "withdrawn"):
+        raise ApiError(404, "not_found", "That listing was not found.")
+    return listing_out(listing, business)
 
 
 class ListingChange(BaseModel):
@@ -141,14 +177,14 @@ class ListingChange(BaseModel):
 def change_listing(
     listing_id: str,
     body: ListingChange,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
 ):
     listing = own_listing(db, listing_id, business)
     editable = listing.status in ("draft", "live") and available(db, listing) == listing.quantity
     require(editable, 409, "not_editable", "Only a draft or live listing with no deal can change.")
     changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
-    if "quantity" in changes:
+    if "quantity" in changes and listing.quantity:
         listing.weight_kg = round(listing.weight_kg * changes["quantity"] / listing.quantity, 2)
     for key, value in changes.items():
         setattr(listing, key, value)
@@ -156,25 +192,30 @@ def change_listing(
     return listing_out(listing)
 
 
-@router.post("/listings/{listing_id}/publish")
-def publish(
-    listing_id: str,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
-):
+def publish_draft(db: Session, listing_id: str, business: Business) -> tuple[Listing, list[Deal]]:
     listing = own_listing(db, listing_id, business)
     require(listing.status == "draft", 409, "not_draft", "This listing is already published.")
     listing.status, listing.published_at = "live", utcnow()
     deals = after_publish(db, listing)
     db.commit()
+    return listing, deals
+
+
+@router.post("/listings/{listing_id}/publish")
+def publish(
+    listing_id: str,
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    listing, deals = publish_draft(db, listing_id, business)
     return {"listing": listing_out(listing), "deals": [deal_out(deal, business) for deal in deals]}
 
 
 @router.post("/listings/{listing_id}/withdraw")
 def withdraw(
     listing_id: str,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
 ):
     listing = own_listing(db, listing_id, business)
     allowed = listing.status in ("draft", "live") and available(db, listing) == listing.quantity
@@ -184,41 +225,25 @@ def withdraw(
     return listing_out(listing)
 
 
-@router.get("/listings")
-def browse(
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
-    q: str = "",
-    category: str | None = None,
-):
-    query = select(Listing).where(Listing.status == "live", Listing.seller_id != business.id)
-    if q.strip():
-        pattern = f"%{q.strip()}%"
-        query = query.where(or_(Listing.title.ilike(pattern), Listing.description.ilike(pattern)))
-    if category:
-        query = query.where(Listing.category == category)
-    listings = db.scalars(query.order_by(Listing.published_at.desc()))
-    return [listing_out(x, business) for x in listings]
-
-
-@router.get("/listings/{listing_id}")
-def get_listing(
-    listing_id: str,
-    business: Annotated[Business, Depends(current_business)],
-    db: Annotated[Session, Depends(get_db)],
-):
-    listing = get_or_404(db, Listing, listing_id, "That listing")
-    if listing.seller_id != business.id and listing.status in ("draft", "withdrawn"):
-        raise ApiError(404, "not_found", "That listing was not found.")
-    return listing_out(listing, business)
-
-
 @router.get("/public/listings/{listing_id}")
-def public_listing(listing_id: str, db: Annotated[Session, Depends(get_db)]):
+def public_listing(listing_id: str, db: Session = Depends(get_db)):
     listing = get_or_404(db, Listing, listing_id, "That listing")
-    if listing.status != "live":
+    if listing.status not in ("live", "agreed", "closed"):
         raise ApiError(404, "not_found", "That listing was not found.")
-    keys = ("id", "title", "description", "quantity", "unit", "price_cents", "photo_url")
-    out = {key: getattr(listing, key) for key in (*keys, "category", "status")}
-    out["seller"] = {"name": listing.seller.name, "area": listing.seller.area}
+    keys = (
+        "id",
+        "title",
+        "description",
+        "quantity",
+        "unit",
+        "price_cents",
+        "photo_url",
+        "category",
+        "status",
+    )
+    out = {key: getattr(listing, key) for key in keys}
+    out["seller"] = {
+        "name": listing.seller.name,
+        "area": listing.seller.area,
+    }
     return out
