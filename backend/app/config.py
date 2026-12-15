@@ -10,6 +10,7 @@ class Settings:
         self.env = e.get("ENV", "development")
         self.database_url = e.get("DATABASE_URL", "sqlite:///./greenloop.db")
         self.jwt_secret = e.get("JWT_SECRET", DEFAULT_JWT_SECRET)
+        self.cors_origins = e.get("CORS_ORIGINS", "http://localhost:5301").split(",")
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
         self.upload_dir = e.get("UPLOAD_DIR", "uploads")

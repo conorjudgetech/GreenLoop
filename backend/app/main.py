@@ -1,18 +1,21 @@
 import os
-from http import HTTPStatus
-from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
-from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
-from app import account, agents, deals, listings, wants
+from app import (
+    account,
+    agents,
+    deals,
+    listings,
+    wants,
+)
 from app.config import settings
-from app.db import ApiError, get_db
+from app.db import ApiError
 
 problems = settings.problems()
 if problems:
@@ -20,42 +23,56 @@ if problems:
 
 
 app = FastAPI(title="GreenLoop API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
 
-@app.exception_handler(HTTPException)
-def http_error(request: Request, exc: HTTPException) -> JSONResponse:
-    code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
-    return error(exc.status_code, code, str(exc.detail))
-
-
 # Source: https://fastapi.tiangolo.com/tutorial/handling-errors/#install-custom-exception-handlers
 @app.exception_handler(ApiError)
-def api_error(request: Request, exc: ApiError) -> JSONResponse:
+async def api_error(_: Request, exc: ApiError):
     return error(exc.status, exc.code, exc.message)
 
 
 # Source: https://fastapi.tiangolo.com/tutorial/handling-errors/#override-request-validation-exceptions
 @app.exception_handler(RequestValidationError)
-def invalid_input(request: Request, exc: RequestValidationError) -> JSONResponse:
+async def invalid_input(_: Request, exc: RequestValidationError):
     first = exc.errors()[0]
-    field = ".".join(str(part) for part in first["loc"][1:])
+    field = ".".join(str(part) for part in first["loc"] if part not in ("body", "query"))
     return error(422, "invalid_input", f"Check {field or 'the request'}: {first['msg']}.")
 
 
-@app.get("/api/health")
-def health(db: Annotated[Session, Depends(get_db)]) -> dict[str, str]:
-    db.execute(text("SELECT 1"))
+# Source: https://fastapi.tiangolo.com/tutorial/handling-errors/#override-the-httpexception-error-handler
+@app.exception_handler(HTTPException)
+async def http_error(_: Request, exc: HTTPException):
+    codes = {401: "not_signed_in", 404: "not_found", 405: "method_not_allowed"}
+    return error(exc.status_code, codes.get(exc.status_code, "error"), str(exc.detail))
+
+
+# Source: https://fastapi.tiangolo.com/tutorial/bigger-applications/#include-an-apirouter-with-a-custom-prefix-tags-responses-and-dependencies
+api = APIRouter(prefix="/api")
+
+
+@api.get("/health")
+def health():
     return {"status": "ok"}
 
 
-app.include_router(account.router, prefix="/api")
-app.include_router(listings.router, prefix="/api")
-app.include_router(wants.router, prefix="/api")
-app.include_router(agents.router, prefix="/api")
-app.include_router(deals.router, prefix="/api")
+for module in (
+    account,
+    listings,
+    wants,
+    agents,
+    deals,
+):
+    api.include_router(module.router)
+app.include_router(api)
 os.makedirs(settings.upload_dir, exist_ok=True)
 app.mount("/api/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")
