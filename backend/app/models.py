@@ -2,7 +2,18 @@ import math
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import JSON, ForeignKey, String, Text, false, func, or_, select
+from sqlalchemy import (
+    JSON,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    false,
+    func,
+    or_,
+    select,
+)
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.db import Base, UTCDateTime, new_id, utcnow
@@ -19,7 +30,6 @@ AREAS = {
     "Rathmines": (53.3240, -6.2650),
     "Inchicore": (53.3390, -6.3170),
 }
-Area = Literal[*AREAS]
 CATEGORIES = (
     "food_beverage",
     "packaging_containers",
@@ -31,8 +41,9 @@ CATEGORIES = (
     "electronics",
     "other",
 )
-Category = Literal[*CATEGORIES]
 OPEN_DEAL = ("agreed", "approved", "paid")
+Area = Literal[*AREAS]
+Category = Literal[*CATEGORIES]
 
 
 # Source: https://en.wikipedia.org/wiki/Haversine_formula
@@ -44,92 +55,111 @@ def km_between(a: tuple[float, float], b: tuple[float, float]) -> float:
     return round(2 * 6371 * math.asin(math.sqrt(h)), 1)
 
 
+# See also: https://docs.sqlalchemy.org/en/20/orm/declarative_mixins.html#mixing-in-columns
+def id_column() -> Mapped[str]:
+    return mapped_column(String(36), primary_key=True, default=new_id)
+
+
+def created_column() -> Mapped[datetime]:
+    return mapped_column(UTCDateTime, default=utcnow)
+
+
+def fk(target: str, nullable: bool = False) -> Mapped:
+    return mapped_column(String(36), ForeignKey(target), index=True, nullable=nullable)
+
+
 class Business(Base):
     __tablename__ = "businesses"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    id: Mapped[str] = id_column()
     email: Mapped[str] = mapped_column(String(255), unique=True)
     password_hash: Mapped[str] = mapped_column(String(100))
     name: Mapped[str] = mapped_column(String(120))
-    kind: Mapped[str] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(20), default="business")
     area: Mapped[str] = mapped_column(String(40))
-    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    created_at: Mapped[datetime] = created_column()
     rules: Mapped["Rules"] = relationship(lazy="joined")
-
-
-class Rules(Base):
-    __tablename__ = "rules"
-
-    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id"), primary_key=True)
-    agent_on: Mapped[bool] = mapped_column(default=False, server_default=false())
-    floor_percent: Mapped[int] = mapped_column(default=90, server_default="90")
-    monthly_budget_cents: Mapped[int] = mapped_column(default=0, server_default="0")
-    max_distance_km: Mapped[int] = mapped_column(default=5)
-    charities_first_for_food: Mapped[bool] = mapped_column(default=True)
 
 
 def apart_km(a: Business, b: Business) -> float:
     return km_between(AREAS[a.area], AREAS[b.area])
 
 
+class Rules(Base):
+    __tablename__ = "rules"
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id"), primary_key=True)
+    agent_on: Mapped[bool] = mapped_column(default=False, server_default=false())
+    floor_percent: Mapped[int] = mapped_column(Integer, default=90)
+    monthly_budget_cents: Mapped[int] = mapped_column(Integer, default=0)
+    max_distance_km: Mapped[int] = mapped_column(Integer, default=5)
+    charities_first_for_food: Mapped[bool] = mapped_column(default=True)
+
+
 class Listing(Base):
     __tablename__ = "listings"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    seller_id: Mapped[str] = mapped_column(String(36), ForeignKey("businesses.id"), index=True)
+    id: Mapped[str] = id_column()
+    seller_id: Mapped[str] = fk("businesses.id")
     title: Mapped[str] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(Text, default="")
     category: Mapped[str] = mapped_column(String(40))
-    quantity: Mapped[int]
+    quantity: Mapped[int] = mapped_column(Integer)
     unit: Mapped[str] = mapped_column(String(20), default="pieces")
-    weight_kg: Mapped[float] = mapped_column(default=0)
-    price_cents: Mapped[int] = mapped_column(default=0, server_default="0")
-    suggested_low_cents: Mapped[int] = mapped_column(default=0, server_default="0")
-    suggested_high_cents: Mapped[int] = mapped_column(default=0, server_default="0")
+    weight_kg: Mapped[float] = mapped_column(Float, default=0)
+    price_cents: Mapped[int] = mapped_column(Integer, default=0)
+    suggested_low_cents: Mapped[int] = mapped_column(Integer, default=0)
+    suggested_high_cents: Mapped[int] = mapped_column(Integer, default=0)
     photo_url: Mapped[str | None] = mapped_column(String(255))
     source: Mapped[str] = mapped_column(String(20), default="text")
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     ai_model: Mapped[str] = mapped_column(String(60), default="")
     prompt_version: Mapped[str] = mapped_column(String(20), default="")
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    created_at: Mapped[datetime] = created_column()
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     seller: Mapped[Business] = relationship(lazy="joined")
 
 
 class Want(Base):
     __tablename__ = "wants"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    business_id: Mapped[str] = mapped_column(String(36), ForeignKey("businesses.id"), index=True)
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
     text: Mapped[str] = mapped_column(String(300))
     category: Mapped[str] = mapped_column(String(40))
-    max_price_cents: Mapped[int] = mapped_column(default=0)
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    max_price_cents: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = created_column()
     business: Mapped[Business] = relationship(lazy="joined")
 
 
 class Deal(Base):
     __tablename__ = "deals"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    listing_id: Mapped[str] = mapped_column(String(36), ForeignKey("listings.id"), index=True)
-    seller_id: Mapped[str] = mapped_column(String(36), ForeignKey("businesses.id"), index=True)
-    buyer_id: Mapped[str] = mapped_column(String(36), ForeignKey("businesses.id"), index=True)
-    quantity: Mapped[int]
-    price_cents: Mapped[int]
-    weight_kg: Mapped[float] = mapped_column(default=0)
+    id: Mapped[str] = id_column()
+    listing_id: Mapped[str] = fk("listings.id")
+    seller_id: Mapped[str] = fk("businesses.id")
+    buyer_id: Mapped[str] = fk("businesses.id")
+    quantity: Mapped[int] = mapped_column(Integer)
+    price_cents: Mapped[int] = mapped_column(Integer)
+    weight_kg: Mapped[float] = mapped_column(Float, default=0)
     pickup_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     mode: Mapped[str] = mapped_column(String(10))
     status: Mapped[str] = mapped_column(String(20), default="agreed", index=True)
-    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     seller_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     buyer_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     payment_ref: Mapped[str | None] = mapped_column(String(100))
     pass_code: Mapped[str | None] = mapped_column(String(4))
+    created_at: Mapped[datetime] = created_column()
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     listing: Mapped[Listing] = relationship(lazy="joined")
     seller: Mapped[Business] = relationship(foreign_keys=[seller_id], lazy="joined")
     buyer: Mapped[Business] = relationship(foreign_keys=[buyer_id], lazy="joined")
+
+
+class DealEvent(Base):
+    __tablename__ = "deal_events"
+    id: Mapped[str] = id_column()
+    deal_id: Mapped[str] = fk("deals.id")
+    at: Mapped[datetime] = created_column()
+    actor: Mapped[str] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(20))
+    text: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 def handovers(db: Session, business: Business, other: Business | None = None) -> int:
@@ -140,15 +170,3 @@ def handovers(db: Session, business: Business, other: Business | None = None) ->
     if other is not None:
         query = query.where(or_(Deal.seller_id == other.id, Deal.buyer_id == other.id))
     return db.scalar(query) or 0
-
-
-class DealEvent(Base):
-    __tablename__ = "deal_events"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    deal_id: Mapped[str] = mapped_column(String(36), ForeignKey("deals.id"), index=True)
-    at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-    actor: Mapped[str] = mapped_column(String(20))
-    kind: Mapped[str] = mapped_column(String(20))
-    text: Mapped[str] = mapped_column(Text)
-    data: Mapped[dict] = mapped_column(JSON, default=dict)
