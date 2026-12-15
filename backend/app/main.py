@@ -1,10 +1,7 @@
-import os
-
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
 from app import (
@@ -74,5 +71,3 @@ for module in (
 ):
     api.include_router(module.router)
 app.include_router(api)
-os.makedirs(settings.upload_dir, exist_ok=True)
-app.mount("/api/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")

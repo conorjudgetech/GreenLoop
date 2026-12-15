@@ -1,7 +1,6 @@
-import os
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, object_session
@@ -9,14 +8,14 @@ from sqlalchemy.orm import Session, object_session
 from app import ai
 from app.agents import after_publish
 from app.auth import current_business
-from app.config import settings
-from app.db import ApiError, as_dict, get_db, get_or_404, new_id, require, utcnow
+from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
 from app.deals import amount, available, deal_out
 from app.models import (
     AREAS,
     Business,
     Category,
     Listing,
+    Photo,
     apart_km,
     handovers,
 )
@@ -47,7 +46,7 @@ def own_listing(db: Session, listing_id: str, business: Business) -> Listing:
 
 
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html
-def save_photo(photo: UploadFile) -> str:
+def save_photo(db: Session, business: Business, photo: UploadFile) -> tuple[bytes, str, str]:
     extension = PHOTO_TYPES.get(photo.content_type or "")
     require(extension is not None, 422, "bad_photo", "Use a JPEG, PNG or WebP photo.")
     data = photo.file.read(MAX_PHOTO_BYTES + 1)
@@ -57,10 +56,19 @@ def save_photo(photo: UploadFile) -> str:
     if extension == "webp":
         signature_ok = signature_ok and data[8:12] == b"WEBP"
     require(signature_ok, 422, "bad_photo", "That file is not a readable photo.")
-    name = f"{new_id()}.{extension}"
-    with open(os.path.join(settings.upload_dir, name), "wb") as out:
-        out.write(data)
-    return f"/api/uploads/{name}"
+    kept = Photo(business_id=business.id, media_type=photo.content_type or "", data=data)
+    db.add(kept)
+    db.flush()
+    return data, kept.media_type, f"/api/photos/{kept.id}"
+
+
+# Source: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control#immutable
+# See also: https://fastapi.tiangolo.com/advanced/custom-response/#response
+@router.get("/photos/{photo_id}")
+def get_photo(photo_id: str, db: Session = Depends(get_db)):
+    photo = get_or_404(db, Photo, photo_id)
+    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+    return Response(photo.data, media_type=photo.media_type, headers=headers)
 
 
 def make_drafts(
@@ -110,7 +118,9 @@ def draft(
     text: Annotated[str, Form(max_length=2000)] = "",
 ):
     require(bool(photo or text.strip()), 422, "nothing_to_draft", "Add a photo or a line of text.")
-    photo_url = save_photo(photo) if photo else None
+    photo_url = None
+    if photo:
+        data, media_type, photo_url = save_photo(db, business, photo)
     items, model = ai.draft(text.strip(), (photo.filename or "") if photo else "")
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
     source = "photo" if photo else "text"

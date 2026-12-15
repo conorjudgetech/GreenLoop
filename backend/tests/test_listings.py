@@ -106,9 +106,16 @@ def test_shelf_photo_gives_three_drafts_at_the_concept_prices(client, signup):
     assert all(d["status"] == "draft" and d["source"] == "photo" for d in drafts)
 
 
-def test_uploaded_photo_is_served(client, signup):
+def test_an_uploaded_photo_is_kept_in_the_database_and_served(client, signup):
     url = draft_photo(client, signup()).json()["drafts"][0]["photo_url"]
-    assert url.startswith("/api/uploads/") and client.get(url).content == JPEG
+    served = client.get(url)
+    assert url.startswith("/api/photos/") and served.content == JPEG
+    assert served.headers["content-type"] == "image/jpeg"
+    assert "immutable" in served.headers["cache-control"]
+
+
+def test_a_missing_photo_is_not_found(client):
+    assert client.get("/api/photos/nothing-here").status_code == 404
 
 
 def test_draft_refuses_other_file_types(client, signup):

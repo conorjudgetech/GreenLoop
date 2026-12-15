@@ -7,6 +7,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     false,
@@ -160,6 +161,15 @@ class DealEvent(Base):
     kind: Mapped[str] = mapped_column(String(20))
     text: Mapped[str] = mapped_column(Text)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Photo(Base):
+    __tablename__ = "photos"
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
+    media_type: Mapped[str] = mapped_column(String(20))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = created_column()
 
 
 def handovers(db: Session, business: Business, other: Business | None = None) -> int:
