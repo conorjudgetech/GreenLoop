@@ -1,9 +1,9 @@
 fastapi==0.165.0
 uvicorn==0.55.0
 sqlalchemy==2.1.9
-pydantic-settings==2.16.3
 alembic==1.20.1
 bcrypt==5.1.0
 pyjwt==2.15.1
 python-multipart==0.0.34
 tzdata==2026.6
+pydantic==2.12.5

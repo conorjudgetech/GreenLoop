@@ -14,6 +14,11 @@ from app import account, agents, deals, listings, wants
 from app.config import settings
 from app.db import ApiError, get_db
 
+problems = settings.problems()
+if problems:
+    raise RuntimeError("Refusing to start: " + " ".join(problems))
+
+
 app = FastAPI(title="GreenLoop API")
 
 
