@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import ai, payments, steps
+from app import ai, payments, push, steps
 from app.auth import current_business, optional_business
 from app.config import settings
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -144,6 +144,13 @@ def mark_paid(order: BagOrder, payment_ref: str) -> None:
     order.status, order.payment_ref, order.paid_at = "paid", payment_ref, utcnow()
 
 
+def ordered(db: Session, order: BagOrder) -> None:
+    bag = order.bag or db.get(Bag, order.bag_id)
+    start, end = (moment.astimezone(ai.DUBLIN) for moment in (bag.collect_from, bag.collect_to))
+    text = f"To collect {start:%H:%M} to {end:%H:%M}."
+    push.later(db, bag.business_id, f"{bag.title} ordered", text, f"/bag/{bag.id}")
+
+
 def start_checkout(order: BagOrder) -> str:
     bag, business = order.bag, order.bag.business
     intent = {"metadata": {"bag_order_id": order.id}}
@@ -188,6 +195,7 @@ def fulfil(db: Session, session) -> None:
     payment_ref = session.get("payment_intent")
     if order.status == "reserved":
         mark_paid(order, payment_ref)
+        ordered(db, order)
     elif order.payment_ref != payment_ref:
         payments.stripe_api().Refund.create(payment_intent=payment_ref)
     db.commit()
@@ -348,6 +356,7 @@ def place_order(
     db.add(order)
     if not payments.live():
         mark_paid(order, f"sim_{secrets.token_hex(8)}")
+        ordered(db, order)
         db.commit()
         return {"order": order_out(db, order)}
     db.commit()

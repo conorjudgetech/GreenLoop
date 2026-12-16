@@ -285,6 +285,16 @@ class PasskeyChallenge(Base):
     used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
+    endpoint: Mapped[str] = mapped_column(String(2048), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(100))
+    auth: Mapped[str] = mapped_column(String(30))
+    created_at: Mapped[datetime] = created_column()
+
+
 class Photo(Base):
     __tablename__ = "photos"
     id: Mapped[str] = id_column()

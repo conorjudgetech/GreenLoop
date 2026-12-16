@@ -174,3 +174,11 @@ def test_a_request_says_it_is_matched_while_a_deal_for_it_is_open(client, db, ag
     assert [row["matched"] for row in today(client, candles)["requests"]] == [True]
     client.post(f"/api/deals/{deal_id}/cancel", headers=candles.h)
     assert [row["matched"] for row in today(client, candles)["requests"]] == [False]
+
+
+def test_today_says_whether_a_new_account_has_listed_or_asked_yet(client, signup, listing):
+    aine = signup()
+    start = today(client, aine)["start"]
+    assert start == {"show": True, "listed": False, "asked": False}
+    listing(aine, "4 chairs")
+    assert today(client, aine)["start"]["listed"]

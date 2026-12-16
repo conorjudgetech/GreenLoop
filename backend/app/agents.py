@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import ai
+from app import ai, push
 from app.ai import euro
 from app.auth import current_business
 from app.db import as_dict, get_db, utcnow
@@ -277,6 +277,16 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
         rule = rule_for(deal, owner)
         if rule:
             approve_as(db, deal, owner, rule)
+    for owner, other, approved in (
+        (listing.seller, buyer, deal.seller_approved_at),
+        (buyer, listing.seller, deal.buyer_approved_at),
+    ):
+        if not approved:
+            terms = euro(deal.price_cents) if deal.price_cents else "free"
+            what = f"{amount(deal.quantity, listing)}, {terms}, with {other.name}"
+            push.later(
+                db, owner.id, "Approve a deal", f"Your agent agreed {what}.", f"/deals/{deal.id}"
+            )
     return deal
 
 

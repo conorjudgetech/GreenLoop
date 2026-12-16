@@ -18,6 +18,7 @@ from app.models import (
     DealEvent,
     Listing,
     Passkey,
+    PushSubscription,
     Rules,
     Signal,
     Want,
@@ -202,6 +203,7 @@ def delete_me(business: Business = Depends(current_business), db: Session = Depe
         Connection,
         Signal,
         Passkey,
+        PushSubscription,
     ):
         for row in db.scalars(select(model).where(model.business_id == business.id)):
             db.delete(row)

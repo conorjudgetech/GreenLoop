@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
-from app import bags, passkeys, payments, steps
+from app import bags, passkeys, payments, push, steps
 from app.ai import euro, next_pickup
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -264,6 +264,14 @@ def reserve(
     rule = rule_for(deal, seller)
     if rule:
         approve_as(db, deal, seller, rule)
+    else:
+        push.later(
+            db,
+            seller.id,
+            "Approve a deal",
+            f"{business.name} reserved {what} {price}.",
+            f"/deals/{deal.id}",
+        )
     db.commit()
     return deal_out(deal, business)
 

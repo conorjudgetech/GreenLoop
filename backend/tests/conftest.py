@@ -12,6 +12,23 @@ from app.db import Base, engine
 from app.main import app
 
 
+class Inline:
+    def submit(self, work, *args):
+        work(*args)
+
+
+@pytest.fixture(autouse=True)
+def pushes(monkeypatch):
+    from app import push
+
+    sent = []
+    monkeypatch.setattr(push, "pool", Inline())
+    monkeypatch.setattr(
+        push, "send", lambda endpoint, p256dh, auth, note: sent.append((endpoint, note)) or 201
+    )
+    return sent
+
+
 @pytest.fixture(autouse=True)
 def fresh_db():
     Base.metadata.drop_all(engine)
