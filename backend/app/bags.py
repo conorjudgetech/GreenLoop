@@ -151,6 +151,22 @@ def start_checkout(order: BagOrder) -> str:
     return session.url
 
 
+def fulfil(db: Session, session) -> None:
+    order_id = (session.get("metadata") or {}).get("bag_order_id", "")
+    db.execute(update(BagOrder).where(BagOrder.id == order_id).values(status=BagOrder.status))
+    order = db.get(BagOrder, order_id)
+    # Source: https://docs.stripe.com/checkout/fulfillment?ui=full-page#create-fulfillment-function
+    if order is None or session.get("payment_status") == "unpaid":
+        db.commit()
+        return
+    payment_ref = session.get("payment_intent")
+    if order.status == "reserved":
+        mark_paid(order, payment_ref)
+    elif order.payment_ref != payment_ref:
+        payments.stripe_api().Refund.create(payment_intent=payment_ref)
+    db.commit()
+
+
 class NewBag(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     # Source: https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts
@@ -293,5 +309,6 @@ def read_order(token: str, session_id: str = "", db: Session = Depends(get_db)):
     if session_id and payments.live() and order.status == "reserved":
         session = payments.stripe_api().checkout.Session.retrieve(session_id)
         if (session.get("metadata") or {}).get("bag_order_id") == order.id:
+            fulfil(db, session)
             db.refresh(order)
     return order_out(db, order)

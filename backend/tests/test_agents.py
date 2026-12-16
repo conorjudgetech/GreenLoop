@@ -179,6 +179,14 @@ def test_the_deal_records_every_step(client, db, demo, listing):
     assert events[2].data["message"].startswith("We can offer €4.00 each for all 12")
 
 
+def test_both_owners_are_asked_to_approve(client, demo, listing):
+    aine, candles = demo
+    deal_id = listing(aine)["deals"][0]["id"]
+    for party in (aine, candles):
+        [card] = client.get("/api/today", headers=party.h).json()["needs_you"]
+        assert (card["id"], card["next"], card["price_cents"]) == (deal_id, "approve", 5400)
+
+
 def test_the_listing_is_agreed_once_all_of_it_is_taken(client, demo, listing):
     aine, _ = demo
     item = listing(aine)["listing"]
@@ -312,6 +320,17 @@ def test_a_priced_deal_is_never_auto_approved(client, signup, want, listing):
 
 
 GROUNDS = ("spent coffee grounds for growing mushrooms", "horticulture_organic", 0)
+
+
+def test_a_free_deal_is_approved_for_the_owner_whose_rule_says_so(client, signup, want, listing):
+    aine = signup(auto_approve_free=True)
+    grower = signup("Drumcondra Mushroom Co", "Drumcondra")
+    want(grower, *GROUNDS)
+    deal = listing(aine, "2 kg coffee grounds")["deals"][0]
+    assert deal["status"] == "agreed" and deal["seller_approved_at"]
+    assert client.get("/api/today", headers=aine.h).json()["needs_you"] == []
+    [card] = client.get("/api/today", headers=grower.h).json()["needs_you"]
+    assert card["id"] == deal["id"]
 
 
 def test_a_free_deal_with_both_rules_on_is_ready_with_nobody_asked(client, signup, want, listing):

@@ -82,6 +82,15 @@ def test_sync_needs_a_connection(client, signup):
     assert r.status_code == 409 and r.json()["error"]["code"] == "not_connected"
 
 
+def test_simulated_sync_suggests_the_croissants_left_at_close_once(client, signup):
+    aine = signup()
+    connect(client, aine)
+    found = sync(client, aine).json()
+    assert [(s["item"], s["reason"]) for s in found] == [("Croissants", "left_at_close")]
+    assert sync(client, aine).json() == []
+    assert len(suggestions(client, aine)) == 1
+
+
 def test_live_sync_reads_catalogue_stock_and_sales(client, signup, monkeypatch):
     aine = signup()
     connect(client, aine)
@@ -135,6 +144,18 @@ def test_live_sync_failure_is_reported_plainly(client, signup, monkeypatch):
     assert sync(client, aine).json()["error"]["code"] == "square_failed"
 
 
+def test_listing_a_suggestion_makes_a_draft_from_square(client, signup):
+    aine = signup()
+    connect(client, aine)
+    croissants = sync(client, aine).json()[0]
+    body = client.post(f"/api/signals/{croissants['id']}/list", headers=aine.h).json()
+    [draft] = body["drafts"]
+    assert (draft["title"], draft["unit"], draft["source"]) == ("Croissants", "lot", "square")
+    assert draft["category"] == "food_beverage"
+    assert draft["description"].startswith("About 8 croissants.")
+    assert suggestions(client, aine) == []
+
+
 def test_suggestions_belong_to_their_business(client, signup):
     aine = signup()
     connect(client, aine)
@@ -149,7 +170,46 @@ def device_key(monkeypatch):
     return {"X-Device-Key": "bin-key-1"}
 
 
+def test_a_heavy_bin_reading_suggests_a_listing_once(client, signup, device_key):
+    aine = signup()
+    body = {"business_id": aine.id, "weight_kg": 24.4}
+    assert client.post("/api/devices/readings", json=body, headers=device_key).status_code == 202
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    [found] = suggestions(client, aine)
+    assert (found["source"], found["reason"], found["quantity"]) == ("sensor", "bin_full", 24)
+
+
+def test_a_light_bin_reading_suggests_nothing(client, signup, device_key):
+    aine = signup()
+    body = {"business_id": aine.id, "weight_kg": 3}
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    assert suggestions(client, aine) == []
+
+
 GROUNDS = {"weight_kg": 2.1, "item": "Spent coffee grounds"}
+
+
+def test_the_owner_sets_when_a_bin_counts_as_full(client, signup, device_key):
+    aine = signup(bin_full_kg=2)
+    body = {"business_id": aine.id, **GROUNDS}
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    [found] = suggestions(client, aine)
+    assert (found["item"], found["quantity"], found["unit"]) == ("Spent coffee grounds", 2, "kg")
+
+
+def test_a_full_bin_lists_itself_when_the_rule_says_so(client, signup, device_key):
+    aine = signup(bin_full_kg=2, auto_list_signals=True)
+    body = {"business_id": aine.id, **GROUNDS}
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    assert suggestions(client, aine) == []
+    candles = signup("Liberties Candle Co", "The Liberties")
+    [seen] = client.get("/api/listings", headers=candles.h).json()
+    assert (seen["title"], seen["status"], seen["source"]) == (
+        "Spent coffee grounds",
+        "live",
+        "sensor",
+    )
 
 
 def test_a_full_bin_is_listed_without_asking_a_model_even_when_the_ai_is_live(
@@ -169,6 +229,15 @@ def test_a_full_bin_is_listed_without_asking_a_model_even_when_the_ai_is_live(
         0,
         ai.SIMULATED,
     )
+
+
+def test_a_reading_can_name_its_business_by_sign_in_email(client, signup, device_key):
+    aine = signup()
+    email = client.get("/api/me", headers=aine.h).json()["email"]
+    body = {"business_email": f" {email.upper()} ", "weight_kg": 24.4}
+    assert client.post("/api/devices/readings", json=body, headers=device_key).status_code == 202
+    [found] = suggestions(client, aine)
+    assert found["quantity"] == 24
 
 
 def test_a_reading_for_an_unknown_email_is_not_found(client, device_key):

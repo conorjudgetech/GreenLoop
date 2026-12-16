@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
-from app import payments
+from app import bags, payments
 from app.ai import euro
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -390,6 +390,10 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     thing = event["data"]["object"]
     if event["type"] == "checkout.session.completed" and thing.get("mode") == "setup":
         payments.keep_card(db, thing["id"])
+    elif event["type"] == "checkout.session.completed" and "bag_order_id" in (
+        thing.get("metadata") or {}
+    ):
+        bags.fulfil(db, thing)
     elif event["type"] == "checkout.session.completed":
         deal = db.get(Deal, (thing.get("metadata") or {}).get("deal_id", ""))
         if deal is not None:

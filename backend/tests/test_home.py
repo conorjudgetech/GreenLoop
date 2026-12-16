@@ -12,6 +12,22 @@ def complete(client, aine, candles, deal_id):
     client.post(f"/api/deals/{deal_id}/scan", json={"code": code}, headers=aine.h)
 
 
+def test_today_puts_the_agreed_deal_in_needs_you_for_both(client, agreed):
+    aine, candles, deal_id = agreed
+    for party in (aine, candles):
+        [card] = today(client, party)["needs_you"]
+        assert card["id"] == deal_id and card["next"] == "approve"
+
+
+def test_today_shows_square_suggestions(client, signup):
+    aine = signup()
+    url = client.post("/api/connections/square/start", headers=aine.h).json()["url"]
+    client.get(url, follow_redirects=False)
+    client.post("/api/connections/square/sync", headers=aine.h)
+    items = [s["item"] for s in today(client, aine)["suggestions"]]
+    assert items == ["Croissants"]
+
+
 def test_impact_starts_empty(client, signup):
     body = client.get("/api/impact", headers=signup().h).json()
     assert (body["completed"], body["kg_diverted"], body["by_month"]) == (0, 0, [])
