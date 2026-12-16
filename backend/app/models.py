@@ -105,6 +105,8 @@ class Business(Base):
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(20), default="business")
     area: Mapped[str] = mapped_column(String(40))
+    lat: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
     phone: Mapped[str | None] = mapped_column(String(40))
     closes_at: Mapped[str | None] = mapped_column(String(5))
     address: Mapped[str | None] = mapped_column(String(200))
@@ -132,8 +134,14 @@ def origin_of(listing: "Listing") -> dict:
     return {"kind": ORIGINS.get(listing.source, "form"), "name": listing.origin_name}
 
 
+def place_of(business: Business) -> tuple[float, float]:
+    if business.lat is None or business.lon is None:
+        return AREAS[business.area]
+    return business.lat, business.lon
+
+
 def apart_km(a: Business, b: Business) -> float:
-    return km_between(AREAS[a.area], AREAS[b.area])
+    return km_between(place_of(a), place_of(b))
 
 
 class Rules(Base):

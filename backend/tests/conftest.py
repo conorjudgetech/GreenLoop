@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "sqlite://")
 os.environ["BCRYPT_ROUNDS"] = "4"
+os.environ["GEOCODER_URL"] = ""
 
 import pytest
 from fastapi.testclient import TestClient

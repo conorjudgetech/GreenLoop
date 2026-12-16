@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app import auth, steps
+from app import auth, places, steps
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, require, utcnow
 from app.deals import cancel_deal
@@ -69,7 +69,22 @@ class Login(BaseModel):
 class ProfileChange(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=120)
     area: Area | None = None
+    address: str | None = Field(None, min_length=3, max_length=200)
     phone: str | None = Field(None, max_length=40)
+
+
+def placed(text: str) -> dict:
+    found = places.place_for(text.strip())
+    if found:
+        return {key: found[key] for key in ("area", "lat", "lon")} | {"address": found["label"]}
+    area = area_of(text)
+    require(
+        area is not None,
+        422,
+        "unknown_address",
+        "That address is outside the areas GreenLoop covers. Add the Dublin district.",
+    )
+    return {"area": area, "lat": None, "lon": None, "address": text.strip()}
 
 
 @router.post("/auth/register", status_code=201)
@@ -77,24 +92,16 @@ def register(body: Register, db: Session = Depends(get_db)):
     email = body.email.lower()
     if db.scalar(select(Business).where(Business.email == email)):
         raise ApiError(409, "email_taken", "An account with that email already exists.")
-    area = body.area
     if body.kind == "individual":
         require(bool(body.address), 422, "no_address", "Add your address.")
-        area = area_of(body.address)
-        require(
-            area is not None,
-            422,
-            "unknown_address",
-            "That address is outside the areas GreenLoop covers. Add the Dublin district.",
-        )
-    require(area is not None, 422, "no_area", "Choose your area.")
+    where = placed(body.address) if body.address else {"area": body.area}
+    require(where["area"] is not None, 422, "no_area", "Add your address.")
     business = Business(
         email=email,
         password_hash=auth.hash_password(body.password),
         name=body.name.strip(),
         kind=body.kind,
-        area=area,
-        address=body.address if body.kind == "individual" else None,
+        **where,
     )
     business.rules = Rules()
     db.add(business)
@@ -120,14 +127,18 @@ def me(business: Business = Depends(current_business)):
     return business_out(business)
 
 
+# Source: https://fastapi.tiangolo.com/tutorial/body-updates/#partial-updates-with-patch
 @router.patch("/me")
 def change_me(
     body: ProfileChange,
     business: Business = Depends(current_business),
     db: Session = Depends(get_db),
 ):
-    for key, value in body.model_dump(exclude_unset=True).items():
-        if value is not None or key == "phone":
+    changes = body.model_dump(exclude_unset=True)
+    if changes.get("address"):
+        changes |= placed(changes["address"])
+    for key, value in changes.items():
+        if value is not None or key in ("phone", "closes_at", "lat", "lon"):
             setattr(business, key, value)
     db.commit()
     return business_out(business)

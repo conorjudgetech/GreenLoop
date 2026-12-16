@@ -22,6 +22,7 @@ class Settings:
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
         self.passkeys = e.get("PASSKEYS", "optional")
+        self.geocoder_url = e.get("GEOCODER_URL", "https://photon.komoot.io").rstrip("/")
 
         self.ai_mode = e.get("AI_MODE", "simulated")
         self.ai_read_order = e.get("AI_READ_ORDER", "azure,gemini")

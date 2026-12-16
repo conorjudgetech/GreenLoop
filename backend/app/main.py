@@ -13,6 +13,7 @@ from app import (
     listings,
     passkeys,
     payments,
+    places,
     say,
     signals,
     wants,
@@ -80,6 +81,7 @@ for module in (
     say,
     bags,
     passkeys,
+    places,
 ):
     api.include_router(module.router)
 app.include_router(api)
