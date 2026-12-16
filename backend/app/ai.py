@@ -9,9 +9,35 @@ from pydantic import BaseModel, Field
 from app.db import utcnow
 from app.models import Category
 
-SIMULATED = "simulated"
 PROMPT_VERSION = "lean-1"
+SIMULATED = "simulated"
 DUBLIN = ZoneInfo("Europe/Dublin")
+
+
+# See also: https://fastapi.tiangolo.com/tutorial/body-fields/#declare-model-attributes
+class Item(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field("", max_length=500)
+    category: Category
+    quantity: int = Field(ge=1, le=100_000)
+    unit: str = Field("pieces", min_length=1, max_length=20)
+    weight_kg: float = Field(ge=0, le=100_000)
+
+
+class Fit(BaseModel):
+    want_id: str
+    score: float = Field(ge=0, le=1)
+    reason: str = Field("", max_length=200)
+
+
+class Move(BaseModel):
+    action: Literal["offer", "counter", "accept", "walk_away"]
+    price_cents: int = Field(0, ge=0)
+    quantity: int = Field(0, ge=0)
+    pickup_at: datetime | None = None
+    message: str = Field("", max_length=600)
+
+
 KNOWN = [
     (
         ("keepcup", "keep cup", "reusable cup"),
@@ -194,34 +220,11 @@ UNITS = {
     "bag": "bags",
     "trays": "trays",
 }
-# See also: https://github.com/NYTimes/ingredient-phrase-tagger
 ITEM_PATTERN = re.compile(
     r"^(?:about|around|roughly|approx\.?|~)?\s*(\d+|[a-z]+\b)?\s*"
     r"(kg|kgs|kilos|litres|liters|l|boxes|box|bags|bag|trays)?\b\s*(?:of\s+)?(.*)$"
 )
-
-
-AMOUNT = r"(\d+(?:[.,]\d{1,2})?)"
-EACH = r"\s*(?:each|apiece|a piece|per\s+\w+)"
-FOR_ALL = r"\s*(?:for\s+)?(?:the\s+lot|all|everything|in\s+total|altogether)\b"
-AFTER_EUROS = r"(?=\s*(?:$|[,;.!]|each|apiece|a piece|per\b|for\b|in\b|altogether))"
-ASKED_PRICE = re.compile(
-    rf"(?:\b(?:at|for)\s+)?(?:€\s*{AMOUNT}|{AMOUNT}\s*(?:€|euros?\b){AFTER_EUROS})"
-    rf"(?:(?P<each>{EACH})|{FOR_ALL})?"
-)
 DEMO_PHOTO_TEXT = "12 keep cups, 2 serving boards, about 30 glass jars"
-FREE_PATTERN = re.compile(
-    r"^free\b(?![\s-]*(?:range|of|from)\b)|(?:[,;.]\s*|\bfor\s+)free\b(?=\s*(?:$|[,;.!]|to\b))"
-)
-
-
-class Item(BaseModel):
-    title: str = Field(min_length=1, max_length=120)
-    description: str = Field("", max_length=500)
-    category: Category
-    quantity: int = Field(ge=1, le=100_000)
-    unit: str = Field("pieces", min_length=1, max_length=20)
-    weight_kg: float = Field(ge=0, le=100_000)
 
 
 def known(text: str):
@@ -265,7 +268,7 @@ def parse_item(chunk: str) -> Item | None:
     )
 
 
-def simulated_draft(text: str, filename: str = "") -> list[Item]:
+def simulated_draft(filename: str, text: str) -> list[Item]:
     name = filename.lower()
     if not text and ("shelf" in name or "demo" in name):
         text = DEMO_PHOTO_TEXT
@@ -277,16 +280,20 @@ def simulated_draft(text: str, filename: str = "") -> list[Item]:
 
 
 def draft(text: str, filename: str = "") -> tuple[list[Item], str]:
-    return simulated_draft(text, filename), SIMULATED
+    return simulated_draft(filename, text), SIMULATED
 
 
-def known_price(item: Item) -> tuple[int, int]:
-    entry = known(f"{item.title} {item.description}")
-    return (entry[4], entry[5]) if entry else (100, 300)
-
-
-def round_50(cents: float) -> int:
-    return int(cents / 50 + 0.5) * 50
+AMOUNT = r"(\d+(?:[.,]\d{1,2})?)"
+EACH = r"\s*(?:each|apiece|a piece|per\s+\w+)"
+FOR_ALL = r"\s*(?:for\s+)?(?:the\s+lot|all|everything|in\s+total|altogether)\b"
+AFTER_EUROS = r"(?=\s*(?:$|[,;.!]|each|apiece|a piece|per\b|for\b|in\b|altogether))"
+ASKED_PRICE = re.compile(
+    rf"(?:\b(?:at|for)\s+)?(?:€\s*{AMOUNT}|{AMOUNT}\s*(?:€|euros?\b){AFTER_EUROS})"
+    rf"(?:(?P<each>{EACH})|{FOR_ALL})?"
+)
+FREE_PATTERN = re.compile(
+    r"^free\b(?![\s-]*(?:range|of|from)\b)|(?:[,;.]\s*|\bfor\s+)free\b(?=\s*(?:$|[,;.!]|to\b))"
+)
 
 
 def cents_of(priced: re.Match) -> int:
@@ -303,13 +310,11 @@ def stated_price(text: str, quantity: int) -> int | None:
     return None
 
 
-class Fit(BaseModel):
-    want_id: str
-    score: float = Field(ge=0, le=1)
-    reason: str = Field("", max_length=200)
+def known_price(item: Item) -> tuple[int, int]:
+    entry = known(f"{item.title} {item.description}")
+    return (entry[4], entry[5]) if entry else (100, 300)
 
 
-# See also: https://snowballstem.org/algorithms/porter/stemmer.html
 def stems(text: str) -> set[str]:
     stop = {"for", "and", "the", "with", "from", "some", "any", "our", "your", "about", "making"}
     words = re.findall(r"[a-z]{3,}", text.lower().replace("keepcup", "keep cup"))
@@ -317,6 +322,8 @@ def stems(text: str) -> set[str]:
 
 
 def match(listing_text: str, wants: list[tuple[str, str]]) -> list[Fit]:
+    if not wants:
+        return []
     listing_stems = stems(listing_text)
     fits = []
     for want_id, text in wants:
@@ -325,18 +332,6 @@ def match(listing_text: str, wants: list[tuple[str, str]]) -> list[Fit]:
             score = min(1.0, 0.5 + 0.25 * len(shared))
             fits.append(Fit(want_id=want_id, score=score, reason=f"Wants {text}"))
     return fits
-
-
-class Move(BaseModel):
-    action: Literal["offer", "counter", "accept", "walk_away"]
-    price_cents: int = Field(0, ge=0)
-    quantity: int = Field(0, ge=0)
-    pickup_at: datetime | None = None
-    message: str = Field("", max_length=600)
-
-
-def euro(cents: int) -> str:
-    return f"€{cents / 100:,.2f}"
 
 
 def next_pickup(now: datetime | None = None) -> datetime:
@@ -350,27 +345,37 @@ def when(moment: datetime) -> str:
     return f"{local:%A %-d %B} at {local:%H:%M}"
 
 
+def euro(cents: int) -> str:
+    return f"€{cents / 100:,.2f}"
+
+
+def round_50(cents: float) -> int:
+    return int(cents / 50 + 0.5) * 50
+
+
 def simulated_move(talk: dict) -> Move:
     last = talk["history"][-1] if talk["history"] else None
-    quantity = last["quantity"] if last else talk["available"]
+    wanted = talk.get("wanted") or talk["available"]
+    quantity = last["quantity"] if last else min(talk["available"], wanted)
     if talk["side"] == "buyer":
         if talk["feedback"]:
             return Move(action="walk_away", message="That does not work for us. Thanks anyway.")
         if last is None:
-            share = 1 if talk["fixed_price"] else 0.8
+            share = 1 if talk.get("fixed_price") else 0.8
             each = min(round_50(talk["list_price_cents"] * share), talk["max_each_cents"])
             pickup = next_pickup()
-            offer = (
-                f"We can offer {euro(each)} each for all {quantity}. "
-                if each
-                else f"We would be glad to take all {quantity} for free. "
-            )
+            count = f"all {quantity}" if quantity == talk["available"] else str(quantity)
             return Move(
                 action="offer",
                 price_cents=each * quantity,
                 quantity=quantity,
                 pickup_at=pickup,
-                message=offer + f"We can collect {when(pickup)}.",
+                message=(
+                    f"We can offer {euro(each)} each for {count}. "
+                    if each
+                    else f"We would be glad to take {count} for free. "
+                )
+                + f"We can collect {when(pickup)}.",
             )
         limit = min(talk["max_each_cents"] * quantity, talk["budget_left_cents"])
         if last["price_cents"] <= limit:

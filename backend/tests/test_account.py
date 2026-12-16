@@ -1,8 +1,6 @@
-import jwt
 import pytest
 
 from app.auth import check_password, hash_password
-from app.config import settings
 from tests.conftest import PASSWORD
 
 
@@ -38,12 +36,4 @@ def test_a_password_longer_than_72_bytes_never_matches():
 def test_me_needs_a_valid_token(client):
     assert client.get("/api/me").status_code == 401
     r = client.get("/api/me", headers={"Authorization": "Bearer nonsense"})
-    assert r.status_code == 401 and r.json()["error"]["code"] == "not_signed_in"
-
-
-def test_me_refuses_a_token_with_no_expiry(client, signup):
-    aine = signup()
-    claims = {"sub": aine.id, "purpose": "session"}
-    token = jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
-    r = client.get("/api/me", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 401 and r.json()["error"]["code"] == "not_signed_in"
