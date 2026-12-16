@@ -7,7 +7,7 @@ from app import ai
 from app.agents import after_publish
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
-from app.deals import amount, available, deal_out
+from app.deals import amount, available, deal_out, lock_listing
 from app.models import (
     AREAS,
     Business,
@@ -193,6 +193,7 @@ def change_listing(
 
 
 def publish_draft(db: Session, listing_id: str, business: Business) -> tuple[Listing, list[Deal]]:
+    lock_listing(db, listing_id)
     listing = own_listing(db, listing_id, business)
     require(listing.status == "draft", 409, "not_draft", "This listing is already published.")
     listing.status, listing.published_at = "live", utcnow()

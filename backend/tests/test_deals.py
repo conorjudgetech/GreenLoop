@@ -164,6 +164,77 @@ def test_a_deal_inside_48_hours_does_not_expire(client, agreed):
     assert detail(client, aine, deal_id)["status"] == "agreed"
 
 
+def test_reserving_takes_the_listing_at_its_price(client, signup, listing):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    r = client.post(
+        f"/api/listings/{item['id']}/reserve", json={"quantity": 4}, headers=upholstery.h
+    )
+    deal = r.json()
+    assert r.status_code == 201
+    assert (deal["mode"], deal["status"], deal["price_cents"]) == ("manual", "agreed", 600)
+    assert deal["buyer_approved_at"] and deal["next"] == "wait"
+    assert detail(client, aine, deal["id"])["next"] == "approve"
+
+
+def test_reserving_everything_marks_the_listing_agreed(client, signup, listing):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=upholstery.h)
+    assert client.get(f"/api/listings/{item['id']}", headers=aine.h).json()["status"] == "agreed"
+
+
+def test_reserve_refuses_own_listing_and_too_many(client, signup, listing):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    url = f"/api/listings/{item['id']}/reserve"
+    assert client.post(url, json={}, headers=aine.h).json()["error"]["code"] == "own_listing"
+    r = client.post(url, json={"quantity": 11}, headers=upholstery.h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_enough"
+
+
+def test_reserve_refuses_a_price_or_a_quantity_the_buyer_did_not_see(client, signup, listing):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    seen = {"price_cents": item["price_cents"], "listed": item["quantity"]}
+    url = f"/api/listings/{item['id']}"
+    for change in ({"price_cents": seen["price_cents"] + 9000}, {"quantity": 1000}):
+        assert client.patch(url, json=change, headers=aine.h).is_success
+        r = client.post(f"{url}/reserve", json=seen, headers=upholstery.h)
+        assert (r.status_code, r.json()["error"]["code"]) == (409, "changed")
+        back = {"price_cents": seen["price_cents"], "quantity": seen["listed"]}
+        assert client.patch(url, json=back, headers=aine.h).is_success
+    made = client.post(f"{url}/reserve", json=seen, headers=upholstery.h)
+    assert made.status_code == 201 and made.json()["quantity"] == 10
+
+
+def test_reserve_refuses_a_listing_that_is_not_live(client, signup, listing):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, publish=False)
+    r = client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=upholstery.h)
+    assert r.json()["error"]["code"] == "not_live"
+
+
+def test_a_free_deal_goes_straight_to_the_pass(client, signup, listing):
+    aine, farms = signup(), signup("Dublin Urban Farms", "Phibsborough")
+    item = listing(aine, "10 kg coffee grounds")["listing"]
+    deal = client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=farms.h).json()
+    body = act(client, aine, deal["id"], "approve").json()["deal"]
+    assert (body["status"], body["next"]) == ("approved", "scan")
+    assert len(pass_code(client, farms, deal["id"])) == 4
+
+
+def test_a_partial_handover_reduces_the_listing(client, db, signup, listing):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    url = f"/api/listings/{item['id']}/reserve"
+    deal = client.post(url, json={"quantity": 4}, headers=upholstery.h).json()
+    approve_both(client, aine, upholstery, deal["id"])
+    act(client, aine, deal["id"], "scan", code=pass_code(client, upholstery, deal["id"]))
+    left = client.get(f"/api/listings/{item['id']}", headers=aine.h).json()
+    assert (left["status"], left["quantity"], left["weight_kg"]) == ("live", 6, 3.0)
+
+
 def test_withdrawing_is_refused_while_a_deal_is_open(client, agreed, db):
     aine, _, deal_id = agreed
     listing_id = db.get(Deal, deal_id).listing_id

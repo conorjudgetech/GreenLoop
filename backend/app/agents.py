@@ -14,6 +14,7 @@ from app.deals import (
     add_event,
     amount,
     available,
+    lock_listing,
     spent_this_month,
 )
 from app.models import OPEN_DEAL, Business, Deal, Listing, Want
@@ -258,6 +259,7 @@ def could_agree(db: Session, listing: Listing, match: Match) -> bool:
 def after_publish(db: Session, listing: Listing) -> list[Deal]:
     agreed = []
     matches = find_matches(db, listing)
+    lock_listing(db, listing.id)
     for match in matches:
         if available(db, listing) <= 0:
             break

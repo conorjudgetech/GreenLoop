@@ -118,6 +118,14 @@ def test_a_withdrawn_listing_cannot_be_changed(client, signup, listing):
     assert r.status_code == 409
 
 
+def test_a_listing_with_an_open_deal_cannot_be_changed(client, signup, listing):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    client.post(f"/api/listings/{item['id']}/reserve", json={"quantity": 4}, headers=upholstery.h)
+    r = client.patch(f"/api/listings/{item['id']}", json={"quantity": 2}, headers=aine.h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_editable"
+
+
 def test_publish_makes_a_draft_live_once(client, signup, listing):
     aine = signup()
     published = listing(aine)["listing"]

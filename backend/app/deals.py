@@ -37,6 +37,10 @@ def amount(quantity: int, listing: Listing) -> str:
     return f"{quantity} {listing.unit} {title}"
 
 
+def for_price(cents: int) -> str:
+    return "for free" if cents == 0 else f"for {euro(cents)}"
+
+
 def available(db: Session, listing: Listing) -> int:
     taken = select(func.coalesce(func.sum(Deal.quantity), 0)).where(
         Deal.listing_id == listing.id, Deal.status.in_(OPEN_DEAL)
@@ -125,6 +129,11 @@ def reopen(listing: Listing) -> None:
 
 
 # See also: https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS
+def lock_listing(db: Session, listing_id: str) -> None:
+    db.execute(update(Listing).where(Listing.id == listing_id).values(status=Listing.status))
+
+
+# See also: https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS
 def lock_deal(db: Session, deal: Deal) -> None:
     db.execute(update(Deal).where(Deal.id == deal.id).values(status=Deal.status))
     db.refresh(deal)
@@ -177,6 +186,49 @@ def mark_paid(db: Session, deal: Deal, payment_ref: str) -> None:
     text = f"{euro(deal.price_cents)} held on the buyer's card until handover."
     add_event(db, deal, "system", "paid", text)
     mark_ready(db, deal)
+
+
+class Reserve(BaseModel):
+    quantity: int | None = Field(None, ge=1)
+    price_cents: int | None = Field(None, ge=0)
+    listed: int | None = Field(None, ge=1)
+
+
+# Source: https://fastapi.tiangolo.com/tutorial/response-status-code/
+@router.post("/listings/{listing_id}/reserve", status_code=201)
+def reserve(
+    listing_id: str,
+    body: Reserve,
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    lock_listing(db, listing_id)
+    listing = get_or_404(db, Listing, listing_id, "That listing")
+    require(listing.status == "live", 409, "not_live", "This listing is no longer available.")
+    require(listing.seller_id != business.id, 409, "own_listing", "You cannot reserve your own.")
+    price_same = body.price_cents is None or body.price_cents == listing.price_cents
+    count_same = body.listed is None or body.listed == listing.quantity
+    changed = "This listing has changed. Look again before you reserve."
+    require(price_same and count_same, 409, "changed", changed)
+    left = available(db, listing)
+    quantity = body.quantity or left
+    require(quantity <= left, 409, "not_enough", f"Only {left} left.")
+    deal = Deal(
+        listing_id=listing.id,
+        seller_id=listing.seller_id,
+        buyer_id=business.id,
+        mode="manual",
+        quantity=quantity,
+        price_cents=listing.price_cents * quantity,
+        weight_kg=round(listing.weight_kg * quantity / listing.quantity, 2),
+    )
+    db.add(deal)
+    db.flush()
+    deal.buyer_approved_at = utcnow()
+    if quantity >= left:
+        listing.status = "agreed"
+    db.commit()
+    return deal_out(deal, business)
 
 
 @router.get("/deals/{deal_id}")
