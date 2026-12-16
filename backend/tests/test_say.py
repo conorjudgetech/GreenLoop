@@ -7,6 +7,29 @@ from app.models import Listing
 BOARDS = "My serving boards are worn out. Find me eight, up to €9 each."
 
 
+def test_a_sentence_that_asks_becomes_a_request_with_fields(client, signup):
+    aine = signup()
+    said = client.post("/api/say", json={"text": BOARDS}, headers=aine.h).json()
+    assert said == {
+        "kind": "request",
+        "request": {
+            "text": "Serving boards",
+            "category": "furniture_equipment",
+            "quantity": 8,
+            "max_price_cents": 900,
+        },
+        "draft": {
+            "text": BOARDS,
+            "item": "Serving boards",
+            "category": "furniture_equipment",
+            "quantity": 8,
+            "limit_cents": 900,
+            "suggested": False,
+        },
+    }
+    assert client.get("/api/wants", headers=aine.h).json() == []
+
+
 def test_a_sentence_that_offers_becomes_a_draft_listing(client, signup):
     grower = signup("Drumcondra Mushroom Co", "Drumcondra")
     said = client.post("/api/say", json={"text": "40 kg spent compost"}, headers=grower.h).json()
@@ -98,3 +121,36 @@ def test_a_request_for_six_takes_six_and_leaves_the_rest_listed(client, db, sign
     assert deal["listing"]["condition"] == "Imperfect"
     left = db.get(Listing, boards["listing"]["id"])
     assert (left.status, available(db, left)) == ("live", 2)
+
+
+def test_a_request_with_no_price_gets_the_middle_price_of_the_same_thing_nearby(
+    client, signup, listing
+):
+    workshop = signup("Liberties Furniture Workshop", "The Liberties")
+    listing(workshop, "8 serving boards (seconds)", price_cents=1000)
+    listing(workshop, "4 serving boards (seconds)", price_cents=1200)
+    listing(workshop, "2 serving boards (seconds)", price_cents=800)
+    aine = signup()
+    draft = client.post(
+        "/api/say", json={"text": "Need new serving boards"}, headers=aine.h
+    ).json()["draft"]
+    assert (draft["item"], draft["quantity"], draft["limit_cents"], draft["suggested"]) == (
+        "Serving boards",
+        None,
+        1000,
+        True,
+    )
+
+
+def test_a_request_with_no_price_and_nothing_nearby_gets_the_usual_price(client, signup):
+    draft = client.post(
+        "/api/say", json={"text": "Need new serving boards"}, headers=signup().h
+    ).json()["draft"]
+    assert (draft["limit_cents"], draft["suggested"]) == (600, True)
+
+
+def test_a_request_for_something_free_suggests_no_limit(client, signup):
+    draft = client.post(
+        "/api/say", json={"text": "Need spent coffee grounds, free"}, headers=signup().h
+    ).json()["draft"]
+    assert (draft["limit_cents"], draft["suggested"]) == (0, False)
