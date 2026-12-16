@@ -11,6 +11,7 @@ from app import (
     account,
     agents,
     bags,
+    connector,
     deals,
     home,
     listings,
@@ -35,7 +36,8 @@ if problems:
 async def lifespan(app_: FastAPI):
     watcher = asyncio.create_task(signals.watch_closing_time())
     try:
-        yield
+        async with connector.endpoint.lifespan(app_):
+            yield
     finally:
         watcher.cancel()
 
@@ -95,8 +97,10 @@ for module in (
     say,
     bags,
     passkeys,
+    connector,
     places,
     push,
 ):
     api.include_router(module.router)
 app.include_router(api)
+app.mount("/api/mcp", connector.endpoint, name="connector")

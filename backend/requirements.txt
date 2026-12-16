@@ -13,4 +13,5 @@ google-genai==2.8.0
 openai==3.66.0
 azure-identity==1.27.1
 webauthn==3.0.1
+mcp==2.3.0
 cryptography==51.0.1

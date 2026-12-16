@@ -253,6 +253,7 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
         "text": "a few words",
         "square": "Square",
         "sensor": "the bin",
+        "assistant": "an assistant's words",
     }
     if listing.source in ("square", "sensor"):
         add_event(db, deal, "system", "spotted", f"Spotted by {origin[listing.source]}.")
