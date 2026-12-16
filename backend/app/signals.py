@@ -7,11 +7,12 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app import auth
+from app import ai, auth
 from app.auth import current_business
 from app.config import settings
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
-from app.models import Business, Connection, Signal
+from app.listings import listing_out, make_drafts
+from app.models import Business, Connection, Listing, Signal
 
 router = APIRouter()
 SLOW_DAYS = 30
@@ -103,3 +104,30 @@ def sync_square(business: Business = Depends(current_business), db: Session = De
             created.append(signal)
     db.commit()
     return [as_dict(signal) for signal in created]
+
+
+def own_signal(db: Session, signal_id: str, business: Business) -> Signal:
+    signal = get_or_404(db, Signal, signal_id, "That suggestion")
+    require(signal.business_id == business.id, 403, "not_yours", "That suggestion is not yours.")
+    require(signal.status == "new", 409, "not_new", "That suggestion was already handled.")
+    return signal
+
+
+def draft_signal(db: Session, business: Business, signal: Signal) -> list[Listing]:
+    unit = "" if signal.unit == "pieces" else f" {signal.unit}"
+    text = f"{signal.quantity}{unit} {signal.item}"
+    if signal.source == "sensor":
+        items, model = ai.simulated_draft("", text), ai.SIMULATED
+    else:
+        items, model = ai.draft(text, None)
+    items[0].title, items[0].quantity = signal.item, signal.quantity
+    signal.status = "listed"
+    return make_drafts(db, business, items[:1], signal.source, model)
+
+
+@router.post("/signals/{signal_id}/list")
+def list_signal(
+    signal_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
+):
+    drafts = draft_signal(db, business, own_signal(db, signal_id, business))
+    return {"drafts": [listing_out(draft) for draft in drafts]}
