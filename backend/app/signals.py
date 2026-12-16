@@ -212,7 +212,8 @@ def draft_signal(db: Session, business: Business, signal: Signal) -> list[Listin
         items, model = ai.draft(text, None)
     items[0].title, items[0].quantity = signal.item, signal.quantity
     signal.status = "listed"
-    return make_drafts(db, business, items[:1], signal.source, model)
+    return make_drafts(db, business, items[:1], signal.source, model,
+                       origin_name=signal.origin_name)
 
 
 @router.post("/signals/{signal_id}/list")
@@ -228,6 +229,7 @@ class Reading(BaseModel):
     business_email: str = Field("", max_length=255)
     weight_kg: float = Field(ge=0, le=10_000)
     item: str = Field("Food waste bin", min_length=1, max_length=120)
+    bin: str = Field("Bin 1", min_length=1, max_length=60)
 
 
 def reading_business(db: Session, body: Reading) -> Business:

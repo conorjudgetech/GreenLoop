@@ -16,7 +16,7 @@ class Sentence(BaseModel):
 
 
 def read_words(
-    db: Session, business: Business, text: str, source: str, kind: str = ""
+    db: Session, business: Business, text: str, source: str, origin_name: str = "", kind: str = ""
 ) -> tuple[ai.Wanted | None, list[Listing]]:
     kind = kind or ai.said(text)
     if kind == "request":
@@ -24,7 +24,7 @@ def read_words(
         return wanted, []
     items, model = ai.draft(text, None)
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
-    return None, make_drafts(db, business, items, source, model, said=text)
+    return None, make_drafts(db, business, items, source, model, said=text, origin_name=origin_name)
 
 
 @router.post("/say")

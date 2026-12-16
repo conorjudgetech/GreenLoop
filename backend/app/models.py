@@ -92,6 +92,19 @@ class Business(Base):
     rules: Mapped["Rules"] = relationship(lazy="joined")
 
 
+ORIGINS = {
+    "sensor": "bin",
+    "assistant": "assistant",
+    "photo": "photo",
+    "text": "words",
+    "square": "till",
+}
+
+
+def origin_of(listing: "Listing") -> dict:
+    return {"kind": ORIGINS.get(listing.source, "form"), "name": listing.origin_name}
+
+
 def apart_km(a: Business, b: Business) -> float:
     return km_between(AREAS[a.area], AREAS[b.area])
 
@@ -127,6 +140,7 @@ class Listing(Base):
     suggested_high_cents: Mapped[int] = mapped_column(Integer, default=0)
     photo_url: Mapped[str | None] = mapped_column(String(255))
     source: Mapped[str] = mapped_column(String(20), default="text")
+    origin_name: Mapped[str] = mapped_column(String(120), default="")
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
     ai_model: Mapped[str] = mapped_column(String(60), default="")
     prompt_version: Mapped[str] = mapped_column(String(20), default="")
@@ -192,6 +206,7 @@ class Signal(Base):
     quantity: Mapped[int] = mapped_column(Integer)
     unit: Mapped[str] = mapped_column(String(20), default="pieces")
     reason: Mapped[str] = mapped_column(String(20))
+    origin_name: Mapped[str] = mapped_column(String(120), default="")
     status: Mapped[str] = mapped_column(String(20), default="new")
     created_at: Mapped[datetime] = created_column()
 

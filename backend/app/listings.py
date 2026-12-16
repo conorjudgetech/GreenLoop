@@ -18,6 +18,7 @@ from app.models import (
     Photo,
     apart_km,
     handovers,
+    origin_of,
 )
 
 router = APIRouter()
@@ -79,6 +80,7 @@ def make_drafts(
     model: str,
     photo_url: str | None = None,
     said: str = "",
+    origin_name: str = "",
 ) -> list[Listing]:
     drafts = []
     for item in items:
@@ -101,6 +103,7 @@ def make_drafts(
             photo_url=photo_url,
             source=source,
             ai_model=model,
+            origin_name=origin_name,
             condition=item.condition,
             brand=item.brand.strip(),
             condition_reason=item.condition_reason.strip(),
@@ -262,4 +265,5 @@ def public_listing(listing_id: str, db: Session = Depends(get_db)):
         "name": listing.seller.name,
         "area": listing.seller.area,
     }
+    out["origin"] = origin_of(listing)
     return out
