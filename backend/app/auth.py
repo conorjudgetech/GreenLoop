@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import time
 from datetime import timedelta
@@ -29,6 +30,11 @@ def check_password(password: str, hashed: str) -> bool:
         return bcrypt.checkpw(password.encode(), hashed.encode())
     except ValueError:
         return False
+
+
+# See also: https://docs.python.org/3/library/hashlib.html#hashlib.sha256
+def digest(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
 
 
 def make_token(business_id: str, purpose: str = "session", lifetime=timedelta(days=TOKEN_DAYS)):

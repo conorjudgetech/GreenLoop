@@ -1,10 +1,12 @@
 import asyncio
 import logging
+import secrets
 from datetime import datetime, timedelta
+from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
@@ -12,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app import ai, auth
 from app.agents import after_publish
-from app.auth import current_business
+from app.auth import current_business, digest
 from app.config import settings
 from app.db import ApiError, SessionLocal, as_dict, get_db, get_or_404, require, utcnow
 from app.listings import listing_out, make_drafts
@@ -292,17 +294,69 @@ def reading_business(db: Session, body: Reading) -> Business:
     return business
 
 
+def add_bin(db: Session, business: Business, name: str) -> None:
+    query = select(Connection).where(Connection.business_id == business.id,
+                                     Connection.provider == "bin", Connection.name == name)
+    if db.scalar(query) is None:
+        db.add(Connection(business_id=business.id, provider="bin", name=name, access_token=""))
+        db.commit()
+
+
+class DeviceIn(BaseModel):
+    kind: Literal["bin", "system"] = "bin"
+    name: str = Field("Bin 1", min_length=1, max_length=60)
+
+
+@router.post("/connections/devices", status_code=201)
+def add_device(
+    body: DeviceIn, business: Business = Depends(current_business), db: Session = Depends(get_db)
+):
+    # Source: https://docs.python.org/3/library/secrets.html#secrets.token_urlsafe
+    key = secrets.token_urlsafe(24)
+    device = Connection(business_id=business.id, provider=body.kind, name=body.name.strip(),
+                        access_token=digest(key))
+    db.add(device)
+    db.commit()
+    return as_dict(device, exclude=("access_token",)) | {"key": key}
+
+
+@router.delete("/connections/devices/{device_id}", status_code=204)
+def remove_device(
+    device_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
+):
+    device = get_or_404(db, Connection, device_id, "That connection")
+    require(device.business_id == business.id and device.provider in ("bin", "system"), 404,
+            "not_found", "That connection was not found.")
+    db.delete(device)
+    db.commit()
+    return Response(status_code=204)
+
+
+def keyed_device(db: Session, key: str) -> Connection | None:
+    if not key:
+        return None
+    query = select(Connection).where(Connection.provider.in_(("bin", "system")),
+                                     Connection.access_token == digest(key))
+    return db.scalar(query)
+
+
 @router.post("/devices/readings", status_code=202)
 def device_reading(
     body: Reading, x_device_key: str = Header(""), db: Session = Depends(get_db)
 ):
-    require(auth.same_key(x_device_key, settings.device_key), 401, "bad_device_key",
-            "This device is not recognised.")
-    business = reading_business(db, body)
+    device = keyed_device(db, x_device_key)
+    if device:
+        business, origin = db.get(Business, device.business_id), device.name
+    else:
+        require(auth.same_key(x_device_key, settings.device_key), 401, "bad_device_key",
+                "This device is not recognised.")
+        business, origin = reading_business(db, body), body.bin
+        add_bin(db, business, body.bin)
     full = body.weight_kg >= business.rules.bin_full_kg
     if full and is_new(db, business, body.item, "bin_full"):
         signal = Signal(business_id=business.id, source="sensor", item=body.item,
-                        quantity=round(body.weight_kg), unit="kg", reason="bin_full")
+                        quantity=round(body.weight_kg), unit="kg", reason="bin_full",
+                        origin_name=origin)
         db.add(signal)
         db.commit()
         if business.rules.auto_list_signals:

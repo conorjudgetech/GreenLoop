@@ -317,3 +317,35 @@ def test_live_sync_sorts_the_order_search_by_the_closed_at_it_filters_on(
     [search] = sent
     assert search["query"]["sort"] == {"sort_field": "CLOSED_AT"}
     assert "closed_at" in search["query"]["filter"]["date_time_filter"]
+
+
+def test_a_bin_that_sends_a_reading_is_listed_with_its_name_once(client, signup, device_key):
+    aine = signup()
+    body = {"business_id": aine.id, "weight_kg": 1, "bin": "Bin 2"}
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    [found] = client.get("/api/connections", headers=aine.h).json()
+    assert (found["provider"], found["name"], found["status"]) == ("bin", "Bin 2", "connected")
+
+
+def test_the_key_of_a_bin_that_was_removed_is_refused(client, signup):
+    aine = signup(bin_full_kg=2)
+    added = client.post("/api/connections/devices", json={"name": "Bin 3"}, headers=aine.h).json()
+    removed = client.delete(f"/api/connections/devices/{added['id']}", headers=aine.h)
+    assert removed.status_code == 204
+    r = client.post("/api/devices/readings", json=GROUNDS, headers={"X-Device-Key": added["key"]})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "bad_device_key"
+    assert suggestions(client, aine) == []
+
+
+def test_an_owner_cannot_remove_another_owners_bin(client, signup):
+    aine, other = signup(), signup("Tern Roasters")
+    added = client.post("/api/connections/devices", json={"name": "Bin 1"}, headers=aine.h).json()
+    r = client.delete(f"/api/connections/devices/{added['id']}", headers=other.h)
+    assert r.status_code == 404
+    assert len(client.get("/api/connections", headers=aine.h).json()) == 1
+
+
+def test_a_reading_with_no_key_at_all_is_refused(client, signup, device_key):
+    r = client.post("/api/devices/readings", json={"business_id": signup().id, "weight_kg": 30})
+    assert r.status_code == 401

@@ -257,6 +257,7 @@ class Connection(Base):
     id: Mapped[str] = id_column()
     business_id: Mapped[str] = fk("businesses.id")
     provider: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(60), default="", server_default="")
     status: Mapped[str] = mapped_column(String(20), default="connected")
     access_token: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = created_column()
