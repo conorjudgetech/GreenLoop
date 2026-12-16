@@ -1,3 +1,4 @@
+import math
 from datetime import datetime
 
 from sqlalchemy import select
@@ -271,6 +272,15 @@ def steps(db: Session, deal: Deal, viewer: Business, needs_you: bool, origin: st
             }
         )
     return {"steps": out, "offers": found}
+
+
+def own_numbers(db: Session, deal: Deal, viewer: Business) -> dict:
+    if side_of(deal, viewer) == "buyer":
+        want = db.get(Want, deal.want_id) if deal.want_id else None
+        return {"limit_cents": want.max_price_cents if want else None}
+    percent = viewer.rules.floor_percent
+    # See also: https://docs.python.org/3/library/math.html#math.ceil
+    return {"floor_cents": math.ceil(deal.listing.price_cents * percent / 100)}
 
 
 def check(name: str, rule: str, value: str, passed: bool = True) -> dict:

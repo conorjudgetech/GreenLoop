@@ -125,6 +125,18 @@ def test_the_buyer_reads_where_the_seller_listing_came_from(client, agreed):
     assert deal["listing"]["origin"] == {"kind": "words", "name": ""}
 
 
+def test_the_buyer_gets_its_own_limit_and_never_the_seller_floor(client, agreed):
+    _, candles, deal_id = agreed
+    deal = detail(client, candles, deal_id)
+    assert deal["limit_cents"] == 500 and "floor_cents" not in deal
+
+
+def test_the_seller_gets_its_own_floor_and_never_the_buyer_limit(client, agreed):
+    aine, _, deal_id = agreed
+    deal = detail(client, aine, deal_id)
+    assert deal["floor_cents"] == 450 and "limit_cents" not in deal
+
+
 def test_a_free_deal_both_have_approved_says_who_and_not_the_step_name_again(
     client, signup, listing
 ):

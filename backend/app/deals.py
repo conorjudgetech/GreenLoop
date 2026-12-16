@@ -96,6 +96,7 @@ def deal_out(deal: Deal, business: Business) -> dict:
         **as_dict(deal, exclude=("pass_code",)),
         **steps.steps(db, deal, business, needs_you, origin),
         "checks": steps.checks(db, deal, business),
+        **steps.own_numbers(db, deal, business),
         "role": "seller" if is_seller else "buyer",
         "listing": {
             **{key: getattr(listing, key) for key in LISTING_KEYS},
