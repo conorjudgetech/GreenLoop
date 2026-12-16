@@ -1,6 +1,7 @@
+import pytest
 from sqlalchemy import select
 
-from app import signals
+from app import ai, signals
 from app.config import settings
 from app.models import Connection
 
@@ -140,6 +141,52 @@ def test_suggestions_belong_to_their_business(client, signup):
     found = sync(client, aine).json()[0]
     other = signup("Ringsend Upholstery", "Ringsend")
     assert client.post(f"/api/signals/{found['id']}/list", headers=other.h).status_code == 403
+
+
+@pytest.fixture
+def device_key(monkeypatch):
+    monkeypatch.setattr(settings, "device_key", "bin-key-1")
+    return {"X-Device-Key": "bin-key-1"}
+
+
+GROUNDS = {"weight_kg": 2.1, "item": "Spent coffee grounds"}
+
+
+def test_a_full_bin_is_listed_without_asking_a_model_even_when_the_ai_is_live(
+    client, signup, device_key, monkeypatch
+):
+    monkeypatch.setattr(settings, "ai_mode", "live")
+    monkeypatch.setattr(ai, "ask", lambda *args, **kwargs: pytest.fail("a model was asked"))
+    aine = signup(bin_full_kg=2, auto_list_signals=True)
+    client.post(
+        "/api/devices/readings", json={"business_id": aine.id, **GROUNDS}, headers=device_key
+    )
+    candles = signup("Liberties Candle Co", "The Liberties")
+    [seen] = client.get("/api/listings", headers=candles.h).json()
+    assert (seen["title"], seen["category"], seen["price_cents"], seen["ai_model"]) == (
+        "Spent coffee grounds",
+        "horticulture_organic",
+        0,
+        ai.SIMULATED,
+    )
+
+
+def test_a_reading_for_an_unknown_email_is_not_found(client, device_key):
+    body = {"business_email": "nobody@greenloop.example", "weight_kg": 24.4}
+    r = client.post("/api/devices/readings", json=body, headers=device_key)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
+
+
+def test_a_reading_must_name_its_business(client, device_key):
+    r = client.post("/api/devices/readings", json={"weight_kg": 24.4}, headers=device_key)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "no_business"
+
+
+@pytest.mark.parametrize("key", ["wrong", "clé".encode()])
+def test_readings_need_the_device_key(client, signup, device_key, key):
+    body = {"business_id": signup().id, "weight_kg": 30}
+    r = client.post("/api/devices/readings", json=body, headers={"X-Device-Key": key})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "bad_device_key"
 
 
 def test_live_sync_sorts_the_order_search_by_the_closed_at_it_filters_on(

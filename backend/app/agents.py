@@ -244,11 +244,14 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
         "photo": "a photo",
         "text": "a few words",
         "square": "Square",
+        "sensor": "the bin",
     }
     if listing.source in ("square", "sensor"):
         add_event(db, deal, "system", "spotted", f"Spotted by {origin[listing.source]}.")
     model = "simulated AI" if listing.ai_model == ai.SIMULATED else listing.ai_model
     drafted = f"Drafted from {origin[listing.source]} by {model}."
+    if listing.source == "sensor":
+        drafted = "Drafted from the bin's reading."
     add_event(db, deal, "seller_agent", "drafted", drafted, model=listing.ai_model)
     matched = f"Matched with {buyer.name}, {match.distance_km} km away. {match.reason}."
     add_event(db, deal, "system", "matched", matched.replace("..", "."), score=match.score)
@@ -331,6 +334,8 @@ class RulesIn(BaseModel):
     max_distance_km: int = Field(5, ge=1, le=50)
     auto_approve_donations: bool = False
     auto_approve_free: bool = False
+    auto_list_signals: bool = False
+    bin_full_kg: float = Field(20, gt=0, le=1000)
 
 
 def rules_out(business: Business) -> dict:

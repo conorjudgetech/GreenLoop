@@ -2,12 +2,14 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app import ai, auth
+from app.agents import after_publish
 from app.auth import current_business
 from app.config import settings
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -219,3 +221,41 @@ def list_signal(
 ):
     drafts = draft_signal(db, business, own_signal(db, signal_id, business))
     return {"drafts": [listing_out(draft) for draft in drafts]}
+
+
+class Reading(BaseModel):
+    business_id: str = ""
+    business_email: str = Field("", max_length=255)
+    weight_kg: float = Field(ge=0, le=10_000)
+    item: str = Field("Food waste bin", min_length=1, max_length=120)
+
+
+def reading_business(db: Session, body: Reading) -> Business:
+    if body.business_id:
+        return get_or_404(db, Business, body.business_id, "That business")
+    require(bool(body.business_email), 422, "no_business", "Name the business by id or email.")
+    email = body.business_email.strip().lower()
+    business = db.scalar(select(Business).where(Business.email == email))
+    require(business is not None, 404, "not_found", "That business was not found.")
+    return business
+
+
+@router.post("/devices/readings", status_code=202)
+def device_reading(
+    body: Reading, x_device_key: str = Header(""), db: Session = Depends(get_db)
+):
+    require(auth.same_key(x_device_key, settings.device_key), 401, "bad_device_key",
+            "This device is not recognised.")
+    business = reading_business(db, body)
+    full = body.weight_kg >= business.rules.bin_full_kg
+    if full and is_new(db, business, body.item, "bin_full"):
+        signal = Signal(business_id=business.id, source="sensor", item=body.item,
+                        quantity=round(body.weight_kg), unit="kg", reason="bin_full")
+        db.add(signal)
+        db.commit()
+        if business.rules.auto_list_signals:
+            [listing] = draft_signal(db, business, signal)
+            listing.status, listing.published_at = "live", utcnow()
+            after_publish(db, listing)
+            db.commit()
+    return {"status": "accepted"}

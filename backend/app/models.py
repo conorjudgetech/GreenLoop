@@ -95,6 +95,8 @@ class Rules(Base):
     max_distance_km: Mapped[int] = mapped_column(Integer, default=5)
     auto_approve_donations: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_approve_free: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_list_signals: Mapped[bool] = mapped_column(Boolean, default=False)
+    bin_full_kg: Mapped[float] = mapped_column(Float, default=20)
 
 
 class Listing(Base):

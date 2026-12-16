@@ -1,3 +1,4 @@
+import hmac
 import time
 from datetime import timedelta
 
@@ -54,6 +55,11 @@ def current_business(
     if business is None:
         raise ApiError(401, "not_signed_in", "Please sign in again.")
     return business
+
+
+# Source: https://docs.python.org/3/library/hmac.html#hmac.compare_digest
+def same_key(given: str, known: str) -> bool:
+    return bool(known) and hmac.compare_digest(given.encode(), known.encode())
 
 
 def check_login_allowed(email: str) -> None:

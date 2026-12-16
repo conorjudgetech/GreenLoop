@@ -18,6 +18,7 @@ class Settings:
         self.jwt_secret = e.get("JWT_SECRET", DEFAULT_JWT_SECRET)
         self.public_url = e.get("PUBLIC_URL", "http://localhost:5301").rstrip("/")
         self.cors_origins = e.get("CORS_ORIGINS", "http://localhost:5301").split(",")
+        self.device_key = e.get("DEVICE_KEY", "")
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
 
