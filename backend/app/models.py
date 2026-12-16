@@ -338,6 +338,17 @@ class BagOrder(Base):
     business: Mapped[Business | None] = relationship(lazy="joined")
 
 
+class Identity(Base):
+    __tablename__ = "identities"
+    __table_args__ = (UniqueConstraint("provider", "subject"),)
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
+    provider: Mapped[str] = mapped_column(String(20))
+    subject: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = created_column()
+
+
 def handovers(db: Session, business: Business, other: Business | None = None) -> int:
     query = select(func.count(Deal.id)).where(
         Deal.status == "completed",

@@ -1,7 +1,8 @@
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,7 @@ from app.models import (
     Connection,
     Deal,
     DealEvent,
+    Identity,
     Listing,
     Passkey,
     PushSubscription,
@@ -51,14 +53,15 @@ def business_out(business: Business) -> dict:
 
 # See also: https://fastapi.tiangolo.com/tutorial/body-fields/#declare-model-attributes
 class Register(BaseModel):
-    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
-    password: str = Field(min_length=8)
+    email: str = Field("", max_length=255)
+    password: str = Field("", max_length=200)
     name: str = Field(min_length=1, max_length=120)
     kind: Literal["business", "charity", "individual"] = "business"
     area: Area | None = None
     address: str | None = Field(None, min_length=3, max_length=200)
     person_name: str = Field("", max_length=60)
     sells_food: bool = False
+    identity: str = ""
 
     @field_validator("password")
     @classmethod
@@ -66,6 +69,15 @@ class Register(BaseModel):
         if len(password.encode()) > auth.BCRYPT_MAX_BYTES:
             raise ValueError(f"use at most {auth.BCRYPT_MAX_BYTES} bytes")
         return password
+
+    @model_validator(mode="after")
+    def signs_in_somehow(self):
+        if not self.identity:
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", self.email):
+                raise ValueError("add a valid email")
+            if len(self.password) < 8:
+                raise ValueError("use a password of at least 8 characters")
+        return self
 
 
 class Login(BaseModel):
@@ -101,7 +113,8 @@ def placed(text: str) -> dict:
 
 @router.post("/auth/register", status_code=201)
 def register(body: Register, db: Session = Depends(get_db)):
-    email = body.email.lower()
+    who = auth.read_claims(body.identity, "identity") if body.identity else None
+    email = who["email"] if who else body.email.lower()
     if db.scalar(select(Business).where(Business.email == email)):
         raise ApiError(409, "email_taken", "An account with that email already exists.")
     if body.kind == "individual":
@@ -110,7 +123,7 @@ def register(body: Register, db: Session = Depends(get_db)):
     require(where["area"] is not None, 422, "no_area", "Add your address.")
     business = Business(
         email=email,
-        password_hash=auth.hash_password(body.password),
+        password_hash=auth.hash_password(body.password) if not who else "!",
         name=body.name.strip(),
         kind=body.kind,
         person_name=body.person_name.strip(),
@@ -119,6 +132,13 @@ def register(body: Register, db: Session = Depends(get_db)):
     )
     business.rules = Rules()
     db.add(business)
+    if who:
+        db.flush()
+        db.add(
+            Identity(
+                business_id=business.id, provider=who["provider"], subject=who["sub"], email=email
+            )
+        )
     db.commit()
     return {"token": auth.make_token(business.id), "business": business_out(business)}
 
@@ -198,13 +218,7 @@ def delete_me(business: Business = Depends(current_business), db: Session = Depe
     for listing in db.scalars(select(Listing).where(Listing.seller_id == business.id)):
         if listing.status in ("draft", "live", "agreed"):
             listing.status = "withdrawn"
-    for model in (
-        Want,
-        Connection,
-        Signal,
-        Passkey,
-        PushSubscription,
-    ):
+    for model in (Want, Connection, Signal, Passkey, PushSubscription, Identity):
         for row in db.scalars(select(model).where(model.business_id == business.id)):
             db.delete(row)
     business.name = "Deleted business"

@@ -21,6 +21,7 @@ from app import (
     push,
     say,
     signals,
+    signin,
     wants,
 )
 from app.config import settings
@@ -100,6 +101,7 @@ for module in (
     connector,
     places,
     push,
+    signin,
 ):
     api.include_router(module.router)
 app.include_router(api)

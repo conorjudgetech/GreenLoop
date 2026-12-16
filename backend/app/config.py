@@ -19,6 +19,10 @@ class Settings:
         self.public_url = e.get("PUBLIC_URL", "http://localhost:5301").rstrip("/")
         self.cors_origins = e.get("CORS_ORIGINS", "http://localhost:5301").split(",")
         self.device_key = e.get("DEVICE_KEY", "")
+        self.google_client_id = e.get("GOOGLE_CLIENT_ID", "")
+        self.google_client_secret = e.get("GOOGLE_CLIENT_SECRET", "")
+        self.microsoft_client_id = e.get("MICROSOFT_CLIENT_ID", "")
+        self.microsoft_client_secret = e.get("MICROSOFT_CLIENT_SECRET", "")
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
         self.passkeys = e.get("PASSKEYS", "optional")

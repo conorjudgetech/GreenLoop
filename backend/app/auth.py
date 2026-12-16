@@ -37,19 +37,28 @@ def digest(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def make_token(business_id: str, purpose: str = "session", lifetime=timedelta(days=TOKEN_DAYS)):
-    claims = {"sub": business_id, "purpose": purpose, "exp": utcnow() + lifetime}
+def make_token(
+    business_id: str, purpose: str = "session", lifetime=timedelta(days=TOKEN_DAYS), **extra
+):
+    claims = {**extra, "sub": business_id, "purpose": purpose, "exp": utcnow() + lifetime}
     return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
-def read_token(token: str, purpose: str = "session") -> str:
+# Source: https://pyjwt.readthedocs.io/en/stable/usage.html#requiring-presence-of-claims
+def read_claims(token: str, purpose: str = "session") -> dict:
     try:
-        claims = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        claims = jwt.decode(
+            token, settings.jwt_secret, algorithms=["HS256"], options={"require": ["exp", "sub"]}
+        )
     except jwt.PyJWTError:
         claims = {}
     if claims.get("purpose") != purpose or not claims.get("sub"):
         raise ApiError(401, "not_signed_in", "Please sign in again.")
-    return claims["sub"]
+    return claims
+
+
+def read_token(token: str, purpose: str = "session") -> str:
+    return read_claims(token, purpose)["sub"]
 
 
 def current_business(
