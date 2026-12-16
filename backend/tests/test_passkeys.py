@@ -2,12 +2,16 @@ import hashlib
 import json
 import secrets
 import struct
+from datetime import timedelta
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+from sqlalchemy import update
 from webauthn.helpers import bytes_to_base64url, encode_cbor
 
 from app.config import settings
+from app.db import utcnow
+from app.models import PasskeyChallenge
 
 ORIGIN = "http://localhost:5301"
 
@@ -91,6 +95,20 @@ def add_passkey(client, party, device=None, label="iPhone"):
     return device
 
 
+def only_passkey(client, party):
+    [passkey] = client.get("/api/passkeys", headers=party.h).json()
+    return passkey["id"]
+
+
+def removal(client, party, passkey_id):
+    return client.post(f"/api/passkeys/{passkey_id}/removal", headers=party.h).json()
+
+
+def remove(client, party, passkey_id, answer=None):
+    body = {"passkey": answer} if answer else None
+    return client.request("DELETE", f"/api/passkeys/{passkey_id}", json=body, headers=party.h)
+
+
 def refused(r):
     return r.status_code == 403 and r.json()["error"]["code"] == "passkey_refused"
 
@@ -134,3 +152,92 @@ def test_the_relying_party_is_the_host_in_the_public_url(client, signup, monkeyp
     monkeypatch.setattr(settings, "public_url", "https://greenloop.ie")
     aine = signup()
     assert client.post("/api/passkeys/start", headers=aine.h).json()["rp"]["id"] == "greenloop.ie"
+
+
+def test_a_passkey_is_removed_only_by_its_own_business(client, signup):
+    aine, other = signup(), signup("Ringsend Upholstery", "Ringsend")
+    device = add_passkey(client, aine)
+    passkey_id = only_passkey(client, aine)
+    assert client.post(f"/api/passkeys/{passkey_id}/removal", headers=other.h).status_code == 404
+    answer = device.get(removal(client, aine, passkey_id))
+    assert remove(client, other, passkey_id, answer).status_code == 404
+    assert remove(client, aine, passkey_id, answer).status_code == 204
+    assert client.get("/api/passkeys", headers=aine.h).json() == []
+
+
+def test_a_signed_session_alone_cannot_remove_a_passkey(client, signup):
+    aine = signup()
+    add_passkey(client, aine)
+    passkey_id = only_passkey(client, aine)
+    r = remove(client, aine, passkey_id)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "passkey_needed"
+    assert only_passkey(client, aine) == passkey_id
+
+
+def test_the_removal_options_name_only_that_passkey(client, signup):
+    aine = signup()
+    add_passkey(client, aine, label="iPad")
+    device = add_passkey(client, aine)
+    passkey_id = client.get("/api/passkeys", headers=aine.h).json()[-1]["id"]
+    options = removal(client, aine, passkey_id)
+    assert [c["id"] for c in options["allowCredentials"]] == [
+        bytes_to_base64url(device.credential_id)
+    ]
+    assert options["userVerification"] == "required"
+
+
+def test_another_passkey_of_the_same_business_cannot_remove_this_one(client, signup):
+    aine = signup()
+    add_passkey(client, aine, label="iPad")
+    phone = add_passkey(client, aine)
+    ipad_id = client.get("/api/passkeys", headers=aine.h).json()[0]["id"]
+    assert refused(remove(client, aine, ipad_id, phone.get(removal(client, aine, ipad_id))))
+    assert len(client.get("/api/passkeys", headers=aine.h).json()) == 2
+
+
+def test_a_removal_challenge_used_twice_is_refused(client, signup):
+    aine = signup()
+    device = add_passkey(client, aine, Authenticator(counts=False))
+    answer = device.get(removal(client, aine, only_passkey(client, aine)))
+    assert remove(client, aine, only_passkey(client, aine), answer).status_code == 204
+    add_passkey(client, aine, device)
+    assert refused(remove(client, aine, only_passkey(client, aine), answer))
+    assert len(client.get("/api/passkeys", headers=aine.h).json()) == 1
+
+
+def test_a_garbled_removal_is_refused(client, signup):
+    aine = signup()
+    add_passkey(client, aine)
+    passkey_id = only_passkey(client, aine)
+    assert refused(remove(client, aine, passkey_id, {"id": "x", "response": {}}))
+    assert only_passkey(client, aine) == passkey_id
+
+
+def test_an_expired_removal_challenge_is_refused(client, db, signup):
+    aine = signup()
+    device = add_passkey(client, aine)
+    passkey_id = only_passkey(client, aine)
+    options = removal(client, aine, passkey_id)
+    db.execute(update(PasskeyChallenge).values(created_at=utcnow() - timedelta(minutes=6)))
+    db.commit()
+    assert refused(remove(client, aine, passkey_id, device.get(options)))
+    assert only_passkey(client, aine) == passkey_id
+
+
+def test_another_business_removal_challenge_is_refused(client, signup):
+    aine, other = signup(), signup("Ringsend Upholstery", "Ringsend")
+    device = add_passkey(client, aine)
+    add_passkey(client, other)
+    passkey_id = only_passkey(client, aine)
+    options = removal(client, other, only_passkey(client, other))
+    assert refused(remove(client, aine, passkey_id, device.get(options)))
+    assert only_passkey(client, aine) == passkey_id
+
+
+def test_a_removal_signed_on_another_site_is_refused(client, signup):
+    aine = signup()
+    device = add_passkey(client, aine)
+    passkey_id = only_passkey(client, aine)
+    answer = device.get(removal(client, aine, passkey_id), "https://greenloop.example")
+    assert refused(remove(client, aine, passkey_id, answer))
+    assert only_passkey(client, aine) == passkey_id

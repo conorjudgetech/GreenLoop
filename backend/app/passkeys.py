@@ -1,13 +1,15 @@
 from datetime import timedelta
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from webauthn import (
     base64url_to_bytes,
+    generate_authentication_options,
     generate_registration_options,
+    verify_authentication_response,
     verify_registration_response,
 )
 from webauthn.helpers import bytes_to_base64url, options_to_json_dict, parse_client_data_json
@@ -22,7 +24,7 @@ from webauthn.helpers.structs import (
 
 from app.auth import current_business
 from app.config import settings
-from app.db import ApiError, get_db, require, utcnow
+from app.db import ApiError, get_db, get_or_404, require, utcnow
 from app.models import Business, Deal, Passkey, PasskeyChallenge
 
 router = APIRouter()
@@ -91,6 +93,32 @@ def use_challenge(db: Session, business: Business, purpose: str, answer: dict,
     return base64url_to_bytes(challenge)
 
 
+def check_answer(db: Session, business: Business, purpose: str, answer: dict,
+                 deal: Deal | None = None) -> Passkey:
+    expected = use_challenge(db, business, purpose, answer, deal)
+    passkey = db.scalar(select(Passkey).where(
+        Passkey.business_id == business.id, Passkey.credential_id == answer.get("id")))
+    if passkey is None:
+        raise refused()
+    try:
+        verified = verify_authentication_response(
+            credential=answer, expected_challenge=expected, expected_rp_id=rp_id(),
+            expected_origin=origin(), credential_public_key=passkey.public_key,
+            # Source: https://www.w3.org/TR/webauthn-3/#sctn-sign-counter
+            credential_current_sign_count=passkey.sign_count, require_user_verification=True,
+        )
+    except (WebAuthnException, ValueError) as exc:
+        raise refused() from exc
+    passkey.sign_count = verified.new_sign_count
+    return passkey
+
+
+def own_passkey(db: Session, business: Business, passkey_id: str) -> Passkey:
+    passkey = get_or_404(db, Passkey, passkey_id, "That passkey")
+    require(passkey.business_id == business.id, 404, "not_found", "That passkey was not found.")
+    return passkey
+
+
 @router.get("/passkeys")
 def list_passkeys(business: Business = Depends(current_business), db: Session = Depends(get_db)):
     return [passkey_out(p) for p in passkeys_of(db, business)]
@@ -143,3 +171,37 @@ def finish_adding(
     db.add(passkey)
     db.commit()
     return passkey_out(passkey)
+
+
+@router.post("/passkeys/{passkey_id}/removal")
+def removal_options(
+    passkey_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
+):
+    passkey = own_passkey(db, business, passkey_id)
+    options = generate_authentication_options(
+        rp_id=rp_id(),
+        timeout=int(CEREMONY.total_seconds() * 1000),
+        allow_credentials=descriptors([passkey]),
+        user_verification=REQUIRED,
+    )
+    new_challenge(db, business, "remove", options.challenge)
+    return options_to_json_dict(options)
+
+
+class Removal(BaseModel):
+    passkey: dict | None = None
+
+
+@router.delete("/passkeys/{passkey_id}", status_code=204)
+def remove_passkey(
+    passkey_id: str, body: Removal | None = None,
+    business: Business = Depends(current_business), db: Session = Depends(get_db),
+):
+    passkey = own_passkey(db, business, passkey_id)
+    answer = body and body.passkey
+    require(answer is not None, 403, "passkey_needed", "Remove with this passkey.")
+    if check_answer(db, business, "remove", answer).id != passkey.id:
+        raise refused()
+    db.delete(passkey)
+    db.commit()
+    return Response(status_code=204)
