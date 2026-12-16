@@ -93,6 +93,16 @@ def use_challenge(db: Session, business: Business, purpose: str, answer: dict,
     return base64url_to_bytes(challenge)
 
 
+def needs_passkey(db: Session, business: Business, deal: Deal) -> bool:
+    if deal.price_cents == 0:
+        return False
+    if passkeys_of(db, business):
+        return True
+    require(settings.passkeys != "required", 409, "add_passkey",
+            "Add a passkey in Settings to approve deals with a price.")
+    return False
+
+
 def check_answer(db: Session, business: Business, purpose: str, answer: dict,
                  deal: Deal | None = None) -> Passkey:
     expected = use_challenge(db, business, purpose, answer, deal)
@@ -111,6 +121,14 @@ def check_answer(db: Session, business: Business, purpose: str, answer: dict,
         raise refused() from exc
     passkey.sign_count = verified.new_sign_count
     return passkey
+
+
+# See also: https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion
+def check_approval(db: Session, business: Business, deal: Deal, answer: dict | None) -> None:
+    if not needs_passkey(db, business, deal):
+        return
+    require(answer is not None, 403, "passkey_needed", "Approve with your passkey.")
+    check_answer(db, business, "approve", answer, deal)
 
 
 def own_passkey(db: Session, business: Business, passkey_id: str) -> Passkey:
@@ -205,3 +223,22 @@ def remove_passkey(
     db.delete(passkey)
     db.commit()
     return Response(status_code=204)
+
+
+@router.post("/deals/{deal_id}/passkey")
+def approval_options(
+    deal_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
+):
+    deal = get_or_404(db, Deal, deal_id, "That deal")
+    require(business.id in (deal.seller_id, deal.buyer_id), 403, "not_yours",
+            "That deal is not yours.")
+    if not needs_passkey(db, business, deal):
+        return {"needed": False}
+    options = generate_authentication_options(
+        rp_id=rp_id(),
+        timeout=int(CEREMONY.total_seconds() * 1000),
+        allow_credentials=descriptors(passkeys_of(db, business)),
+        user_verification=REQUIRED,
+    )
+    new_challenge(db, business, "approve", options.challenge, deal)
+    return {"needed": True, "options": options_to_json_dict(options)}

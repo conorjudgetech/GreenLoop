@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
-from app import bags, payments
+from app import bags, passkeys, payments
 from app.ai import euro
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -247,7 +247,12 @@ def reserve(
     )
     db.add(deal)
     db.flush()
-    deal.buyer_approved_at = utcnow()
+    what, price = amount(quantity, listing), for_price(deal.price_cents)
+    asked = passkeys.needs_passkey(db, business, deal)
+    if not asked:
+        deal.buyer_approved_at = utcnow()
+    kind = "reserved" if asked else "approved"
+    add_event(db, deal, "buyer", kind, f"Reserved {what} {price}.")
     if quantity >= left:
         listing.status = "agreed"
     seller = listing.seller
@@ -294,14 +299,20 @@ def approve_as(db: Session, deal: Deal, business: Business, rule: str | None = N
         mark_ready(db, deal)
 
 
+class Approval(BaseModel):
+    passkey: dict | None = None
+
+
 @router.post("/deals/{deal_id}/approve")
 def approve(
     deal_id: str,
+    body: Approval | None = None,
     business: Business = Depends(current_business),
     db: Session = Depends(get_db),
 ):
     expire_old(db)
     deal = party_deal(db, deal_id, business)
+    passkeys.check_approval(db, business, deal, body and body.passkey)
     lock_deal(db, deal)
     is_buyer = business.id == deal.buyer_id
     waiting = deal.status == "agreed" or (deal.status == "approved" and deal.price_cents > 0)

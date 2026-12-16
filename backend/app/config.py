@@ -21,6 +21,7 @@ class Settings:
         self.device_key = e.get("DEVICE_KEY", "")
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
+        self.passkeys = e.get("PASSKEYS", "optional")
 
         self.ai_mode = e.get("AI_MODE", "simulated")
         self.ai_read_order = e.get("AI_READ_ORDER", "azure,gemini")
@@ -72,6 +73,8 @@ class Settings:
         for name, value in self.modes().items():
             if value not in ("simulated", real[name]):
                 found.append(f"{name.upper()}_MODE must be simulated or {real[name]}.")
+        if self.passkeys not in ("optional", "required"):
+            found.append("PASSKEYS must be optional or required.")
         if self.ai_mode == "live":
             found += self.ai_problems()
         if self.payments_mode == "stripe" and not (

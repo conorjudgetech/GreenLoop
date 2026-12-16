@@ -4,14 +4,15 @@ import secrets
 import struct
 from datetime import timedelta
 
+import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from webauthn.helpers import bytes_to_base64url, encode_cbor
 
-from app.config import settings
+from app.config import Settings, settings
 from app.db import utcnow
-from app.models import PasskeyChallenge
+from app.models import Deal, Passkey, PasskeyChallenge
 
 ORIGIN = "http://localhost:5301"
 
@@ -95,6 +96,15 @@ def add_passkey(client, party, device=None, label="iPhone"):
     return device
 
 
+def ask(client, party, deal_id):
+    return client.post(f"/api/deals/{deal_id}/passkey", headers=party.h)
+
+
+def approve(client, party, deal_id, answer=None):
+    body = {"passkey": answer} if answer else None
+    return client.post(f"/api/deals/{deal_id}/approve", json=body, headers=party.h)
+
+
 def only_passkey(client, party):
     [passkey] = client.get("/api/passkeys", headers=party.h).json()
     return passkey["id"]
@@ -111,6 +121,18 @@ def remove(client, party, passkey_id, answer=None):
 
 def refused(r):
     return r.status_code == 403 and r.json()["error"]["code"] == "passkey_refused"
+
+
+def still_waiting(client, party, deal_id):
+    deal = client.get(f"/api/deals/{deal_id}", headers=party.h).json()
+    return deal["status"] == "agreed" and deal["next"] == "approve"
+
+
+@pytest.fixture
+def signed(client, agreed):
+    aine, candles, deal_id = agreed
+    device = add_passkey(client, aine)
+    return aine, candles, deal_id, device
 
 
 def test_adding_a_passkey_lists_it_by_its_label(client, signup):
@@ -195,6 +217,21 @@ def test_another_passkey_of_the_same_business_cannot_remove_this_one(client, sig
     assert len(client.get("/api/passkeys", headers=aine.h).json()) == 2
 
 
+def test_a_challenge_made_for_approving_cannot_remove_a_passkey(client, signed):
+    aine, _, deal_id, device = signed
+    passkey_id = only_passkey(client, aine)
+    answer = device.get(ask(client, aine, deal_id).json()["options"])
+    assert refused(remove(client, aine, passkey_id, answer))
+    assert only_passkey(client, aine) == passkey_id
+
+
+def test_a_challenge_made_for_removing_cannot_approve(client, signed):
+    aine, _, deal_id, device = signed
+    answer = device.get(removal(client, aine, only_passkey(client, aine)))
+    assert refused(approve(client, aine, deal_id, answer))
+    assert still_waiting(client, aine, deal_id)
+
+
 def test_a_removal_challenge_used_twice_is_refused(client, signup):
     aine = signup()
     device = add_passkey(client, aine, Authenticator(counts=False))
@@ -241,3 +278,205 @@ def test_a_removal_signed_on_another_site_is_refused(client, signup):
     answer = device.get(removal(client, aine, passkey_id), "https://greenloop.example")
     assert refused(remove(client, aine, passkey_id, answer))
     assert only_passkey(client, aine) == passkey_id
+
+
+def test_a_priced_deal_needs_no_passkey_when_the_business_has_none(client, agreed):
+    aine, _, deal_id = agreed
+    assert ask(client, aine, deal_id).json() == {"needed": False}
+    assert approve(client, aine, deal_id).json()["deal"]["seller_approved_at"]
+
+
+def test_a_free_deal_never_needs_a_passkey(client, signup, listing, monkeypatch):
+    monkeypatch.setattr(settings, "passkeys", "required")
+    seller, buyer = signup(), signup("Ringsend Upholstery", "Ringsend")
+    add_passkey(client, seller)
+    item = listing(seller, "10 kg coffee grounds")["listing"]
+    deal = client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=buyer.h).json()
+    assert ask(client, seller, deal["id"]).json() == {"needed": False}
+    assert approve(client, seller, deal["id"]).json()["deal"]["status"] == "approved"
+
+
+def test_when_passkeys_are_required_the_owner_is_sent_to_add_one(client, agreed, monkeypatch):
+    monkeypatch.setattr(settings, "passkeys", "required")
+    aine, _, deal_id = agreed
+    for r in (ask(client, aine, deal_id), approve(client, aine, deal_id)):
+        assert r.status_code == 409 and r.json()["error"]["code"] == "add_passkey"
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_a_business_with_a_passkey_cannot_approve_a_priced_deal_with_the_button_alone(
+    client, signed
+):
+    aine, _, deal_id, _ = signed
+    r = approve(client, aine, deal_id)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "passkey_needed"
+    assert still_waiting(client, aine, deal_id)
+
+
+def reserve(client, party, listing_id):
+    return client.post(f"/api/listings/{listing_id}/reserve", json={}, headers=party.h)
+
+
+def test_reserving_at_a_price_waits_for_the_passkey_of_a_buyer_who_has_one(client, signup, listing):
+    aine = signup()
+    kitchen = signup("Smithfield Community Kitchen", "Smithfield")
+    device = add_passkey(client, kitchen)
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    deal = reserve(client, kitchen, item["id"]).json()
+    assert deal["price_cents"] > 0 and deal["buyer_approved_at"] is None
+    assert deal["next"] == "approve"
+    seen = client.get(f"/api/deals/{deal['id']}", headers=kitchen.h).json()
+    assert seen["events"][-1]["kind"] == "reserved"
+    r = approve(client, kitchen, deal["id"])
+    assert r.status_code == 403 and r.json()["error"]["code"] == "passkey_needed"
+    options = ask(client, kitchen, deal["id"]).json()["options"]
+    assert approve(client, kitchen, deal["id"], device.get(options)).status_code == 200
+    seen = client.get(f"/api/deals/{deal['id']}", headers=kitchen.h).json()
+    assert seen["buyer_approved_at"] and seen["next"] == "wait"
+
+
+def test_when_passkeys_are_required_nothing_with_a_price_is_reserved_without_one(
+    client, db, signup, listing, monkeypatch
+):
+    aine = signup()
+    kitchen = signup("Smithfield Community Kitchen", "Smithfield")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    monkeypatch.setattr(settings, "passkeys", "required")
+    r = reserve(client, kitchen, item["id"])
+    assert r.status_code == 409 and r.json()["error"]["code"] == "add_passkey"
+    assert db.scalar(select(func.count()).select_from(Deal)) == 0
+
+
+def test_a_buyer_with_a_passkey_reserves_something_free_at_once(client, signup, listing):
+    aine = signup()
+    kitchen = signup("Smithfield Community Kitchen", "Smithfield")
+    add_passkey(client, kitchen)
+    item = listing(aine, "2 kg of spent coffee grounds, free")["listing"]
+    deal = reserve(client, kitchen, item["id"]).json()
+    assert deal["price_cents"] == 0 and deal["buyer_approved_at"]
+
+
+def test_the_signed_answer_approves_the_deal_and_keeps_the_sign_count(client, db, signed):
+    aine, _, deal_id, device = signed
+    options = ask(client, aine, deal_id).json()["options"]
+    assert options["userVerification"] == "required" and options["rpId"] == "localhost"
+    r = approve(client, aine, deal_id, device.get(options))
+    assert r.status_code == 200 and r.json()["deal"]["next"] == "wait"
+    assert db.scalar(select(Passkey.sign_count)) == 1
+
+
+def test_a_passkey_that_never_counts_still_works(client, agreed):
+    aine, _, deal_id = agreed
+    device = add_passkey(client, aine, Authenticator(counts=False))
+    options = ask(client, aine, deal_id).json()["options"]
+    assert approve(client, aine, deal_id, device.get(options)).status_code == 200
+
+
+def test_the_buyer_pays_with_its_passkey_and_the_card_is_held(client, agreed):
+    aine, candles, deal_id = agreed
+    approve(client, aine, deal_id)
+    device = add_passkey(client, candles)
+    answer = device.get(ask(client, candles, deal_id).json()["options"])
+    body = approve(client, candles, deal_id, answer).json()
+    assert body["deal"]["status"] == "paid" and "checkout_url" not in body
+
+
+def test_a_wrong_challenge_is_refused(client, signed):
+    aine, _, deal_id, device = signed
+    options = ask(client, aine, deal_id).json()["options"]
+    options["challenge"] = bytes_to_base64url(secrets.token_bytes(64))
+    assert refused(approve(client, aine, deal_id, device.get(options)))
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_a_challenge_used_twice_is_refused(client, signup, listing):
+    seller = signup()
+    device = add_passkey(client, seller, Authenticator(counts=False))
+    item = listing(seller, "10 hessian coffee sacks")["listing"]
+    buyers = [signup(name, "Ringsend") for name in ("Ringsend Upholstery", "Ringsend Bikes")]
+    first, second = (
+        client.post(
+            f"/api/listings/{item['id']}/reserve", json={"quantity": 1}, headers=b.h
+        ).json()["id"]
+        for b in buyers
+    )
+    answer = device.get(ask(client, seller, first).json()["options"])
+    assert approve(client, seller, first, answer).status_code == 200
+    ask(client, seller, second)
+    assert refused(approve(client, seller, second, answer))
+    assert refused(approve(client, seller, first, answer))
+    assert still_waiting(client, seller, second)
+
+
+def test_an_expired_challenge_is_refused(client, db, signed):
+    aine, _, deal_id, device = signed
+    options = ask(client, aine, deal_id).json()["options"]
+    db.execute(update(PasskeyChallenge).values(created_at=utcnow() - timedelta(minutes=6)))
+    db.commit()
+    assert refused(approve(client, aine, deal_id, device.get(options)))
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_a_challenge_for_another_deal_is_refused(client, signed, signup, listing):
+    aine, _, deal_id, device = signed
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    buyer = signup("Ringsend Upholstery", "Ringsend")
+    other = client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=buyer.h).json()
+    answer = device.get(ask(client, aine, other["id"]).json()["options"])
+    assert refused(approve(client, aine, deal_id, answer))
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_a_challenge_made_for_adding_a_passkey_cannot_approve(client, signed):
+    aine, _, deal_id, device = signed
+    options = client.post("/api/passkeys/start", headers=aine.h).json()
+    assert refused(approve(client, aine, deal_id, device.get({**options, "rpId": "localhost"})))
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_another_business_passkey_is_refused(client, signed):
+    aine, candles, deal_id, _ = signed
+    theirs = add_passkey(client, candles)
+    answer = theirs.get(ask(client, aine, deal_id).json()["options"])
+    assert refused(approve(client, aine, deal_id, answer))
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_another_business_challenge_is_refused(client, signed):
+    aine, candles, deal_id, device = signed
+    add_passkey(client, candles)
+    answer = device.get(ask(client, candles, deal_id).json()["options"])
+    assert refused(approve(client, aine, deal_id, answer))
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_a_wrong_origin_is_refused(client, signed):
+    aine, _, deal_id, device = signed
+    options = ask(client, aine, deal_id).json()["options"]
+    assert refused(approve(client, aine, deal_id, device.get(options, "https://greenloop.example")))
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_a_sign_count_that_went_backwards_is_refused(client, db, signed):
+    aine, _, deal_id, device = signed
+    db.execute(update(Passkey).values(sign_count=5))
+    db.commit()
+    options = ask(client, aine, deal_id).json()["options"]
+    assert refused(approve(client, aine, deal_id, device.get(options)))
+    assert still_waiting(client, aine, deal_id)
+
+
+def test_a_garbled_answer_is_refused(client, signed):
+    aine, _, deal_id, _ = signed
+    assert refused(approve(client, aine, deal_id, {"id": "x", "response": {}}))
+
+
+def test_only_the_parties_can_ask_for_a_deal_passkey(client, agreed, signup):
+    other = signup("Ringsend Upholstery", "Ringsend")
+    assert ask(client, other, agreed[2]).status_code == 403
+
+
+def test_an_unknown_passkeys_setting_is_refused():
+    assert Settings({"PASSKEYS": "sometimes"}).problems() == [
+        "PASSKEYS must be optional or required."
+    ]
