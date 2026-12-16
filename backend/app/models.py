@@ -79,6 +79,8 @@ class Business(Base):
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(20), default="business")
     area: Mapped[str] = mapped_column(String(40))
+    stripe_account_id: Mapped[str | None] = mapped_column(String(80))
+    payouts_ready: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = created_column()
     rules: Mapped["Rules"] = relationship(lazy="joined")
 

@@ -393,5 +393,10 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
             mark_paid(db, deal, thing["payment_intent"])
         elif deal is None or deal.payment_ref != thing.get("payment_intent"):
             payments.release(thing.get("payment_intent"))
+    elif event["type"] == "account.updated":
+        business = db.scalar(select(Business).where(Business.stripe_account_id == thing["id"]))
+        if business is not None:
+            ready = thing.get("charges_enabled") and thing.get("payouts_enabled")
+            business.payouts_ready = bool(ready)
     db.commit()
     return {"received": True}

@@ -37,5 +37,20 @@ def approve_both(client, aine, candles, deal_id):
     return client.post(f"/api/deals/{deal_id}/approve", headers=candles.h).json()
 
 
+def test_simulated_payouts_are_ready_at_once(client, signup):
+    aine = signup()
+    assert client.post("/api/payouts/start", headers=aine.h).json() == {
+        "url": "/settings?payouts=ready"
+    }
+    assert client.get("/api/me", headers=aine.h).json()["payouts_ready"] is True
+
+
 def test_the_webhook_does_not_exist_with_simulated_payments(client):
     assert signed_post(client, completed_checkout("x")).status_code == 404
+
+
+def handed_over(client, aine, candles, deal_id):
+    code = client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).json()["code"]
+    client.post(f"/api/deals/{deal_id}/scan", json={"code": code}, headers=aine.h)
+    deal = client.get(f"/api/deals/{deal_id}", headers=aine.h).json()
+    return [e["text"] for e in deal["events"] if e["kind"] == "handed_over"]

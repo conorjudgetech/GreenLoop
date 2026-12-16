@@ -4,6 +4,13 @@ from app.auth import check_password, hash_password
 from tests.conftest import PASSWORD
 
 
+def test_register_returns_a_token_and_the_business(client, signup):
+    aine = signup()
+    me = client.get("/api/me", headers=aine.h).json()
+    assert me["name"] == "Áine's Café" and me["payouts_ready"] is False
+    assert "password_hash" not in me
+
+
 def test_register_refuses_a_taken_email(client, signup):
     aine = signup()
     body = {"email": aine.email.upper(), "password": PASSWORD, "name": "X", "area": "Smithfield"}
