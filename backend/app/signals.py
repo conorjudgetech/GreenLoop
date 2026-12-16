@@ -1,4 +1,6 @@
-from datetime import timedelta
+import asyncio
+import logging
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 import httpx
@@ -12,7 +14,7 @@ from app import ai, auth
 from app.agents import after_publish
 from app.auth import current_business
 from app.config import settings
-from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
+from app.db import ApiError, SessionLocal, as_dict, get_db, get_or_404, require, utcnow
 from app.listings import listing_out, make_drafts
 from app.models import Business, Connection, Listing, Signal
 
@@ -23,6 +25,8 @@ CLOSING_HOUR = 17
 SLOW_DAYS = 30
 PERISHABLE = ("bakery", "bread", "pastr", "cake", "food", "sandwich", "dairy", "fresh")
 MAX_PAGES = 20
+WATCH_SECONDS = 60
+log = logging.getLogger("greenloop.signals")
 
 SIMULATED_SQUARE = {
     "items": [
@@ -173,16 +177,15 @@ def is_new(db: Session, business: Business, item: str, reason: str) -> bool:
     return db.scalar(query) is None
 
 
-@router.post("/connections/square/sync")
-def sync_square(business: Business = Depends(current_business), db: Session = Depends(get_db)):
-    connection = square_connection(db, business)
-    require(connection is not None, 409, "not_connected", "Connect Square first.")
+def check_till(db: Session, business: Business, connection: Connection,
+               at_close: bool | None = None) -> list[Signal]:
     if settings.square_mode == "live":
         try:
             snapshot = live_square(connection.access_token)
         except (httpx.HTTPError, KeyError) as exc:
             raise ApiError(409, "square_failed", "Square did not answer. Try again soon.") from exc
-        at_close = utcnow().astimezone(ai.DUBLIN).hour >= CLOSING_HOUR
+        if at_close is None:
+            at_close = utcnow().astimezone(ai.DUBLIN).hour >= CLOSING_HOUR
     else:
         snapshot, at_close = SIMULATED_SQUARE, True
     created = []
@@ -193,7 +196,54 @@ def sync_square(business: Business = Depends(current_business), db: Session = De
             db.add(signal)
             created.append(signal)
     db.commit()
-    return [as_dict(signal) for signal in created]
+    return created
+
+
+@router.post("/connections/square/sync")
+def sync_square(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    connection = square_connection(db, business)
+    require(connection is not None, 409, "not_connected", "Connect Square first.")
+    return [as_dict(signal) for signal in check_till(db, business, connection)]
+
+
+checked_on: dict[str, str] = {}
+
+
+def closed_by(business: Business, now: datetime) -> bool:
+    local = now.astimezone(ai.DUBLIN)
+    return bool(business.closes_at) and local.strftime("%H:%M") >= business.closes_at
+
+
+def check_at_close(db: Session, now: datetime) -> list[Signal]:
+    today = now.astimezone(ai.DUBLIN).date().isoformat()
+    query = select(Connection).join(Business, Business.id == Connection.business_id).where(
+        Connection.provider == "square", Business.deleted_at.is_(None),
+        Business.closes_at.is_not(None),
+    )
+    created = []
+    for connection in db.scalars(query):
+        business = db.get(Business, connection.business_id)
+        if checked_on.get(business.id) == today or not closed_by(business, now):
+            continue
+        checked_on[business.id] = today
+        try:
+            created += check_till(db, business, connection, at_close=True)
+        except ApiError:
+            log.warning("Square did not answer at closing time.")
+    return created
+
+
+def wait_for_tomorrow(db: Session, now: datetime) -> None:
+    today = now.astimezone(ai.DUBLIN).date().isoformat()
+    tills = select(Connection.business_id).where(Connection.provider == "square")
+    checked_on.update(dict.fromkeys(db.scalars(tills), today))
+
+
+async def watch_closing_time() -> None:
+    while True:
+        await asyncio.sleep(WATCH_SECONDS)
+        with SessionLocal() as db:
+            await asyncio.to_thread(check_at_close, db, utcnow())
 
 
 def own_signal(db: Session, signal_id: str, business: Business) -> Signal:

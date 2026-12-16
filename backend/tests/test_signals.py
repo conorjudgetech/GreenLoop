@@ -266,6 +266,39 @@ def test_readings_need_the_device_key(client, signup, device_key, key):
     assert r.status_code == 401 and r.json()["error"]["code"] == "bad_device_key"
 
 
+def test_the_owner_sets_a_closing_time(client, signup):
+    aine = signup()
+    r = client.patch("/api/me", json={"closes_at": "18:00"}, headers=aine.h)
+    assert r.json()["closes_at"] == "18:00"
+    assert client.patch("/api/me", json={"closes_at": "6pm"}, headers=aine.h).status_code == 422
+
+
+def test_the_till_is_checked_once_at_closing_time_without_the_button(client, signup, db):
+    from datetime import UTC, datetime
+
+    aine = signup()
+    connect(client, aine)
+    client.patch("/api/me", json={"closes_at": "18:00"}, headers=aine.h)
+    signals.checked_on.clear()
+    before = datetime(2026, 12, 14, 17, 59, tzinfo=UTC)
+    after = datetime(2026, 12, 14, 18, 1, tzinfo=UTC)
+    assert signals.check_at_close(db, before) == []
+    found = signals.check_at_close(db, after)
+    assert ("Croissants", "left_at_close") in {(s.item, s.reason) for s in found}
+    assert signals.check_at_close(db, after) == []
+    assert any(s["item"] == "Croissants" for s in suggestions(client, aine))
+
+
+def test_a_till_with_no_closing_time_waits_for_the_button(client, signup, db):
+    from datetime import UTC, datetime
+
+    aine = signup()
+    connect(client, aine)
+    signals.checked_on.clear()
+    assert signals.check_at_close(db, datetime(2026, 12, 14, 23, 0, tzinfo=UTC)) == []
+    assert sync(client, aine).status_code == 200
+
+
 def test_live_sync_sorts_the_order_search_by_the_closed_at_it_filters_on(
     client, signup, monkeypatch
 ):

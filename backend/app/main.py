@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,7 +29,17 @@ if problems:
     raise RuntimeError("Refusing to start: " + " ".join(problems))
 
 
-app = FastAPI(title="GreenLoop API")
+# Source: https://fastapi.tiangolo.com/advanced/lifespan/#use-a-lifespan-context-manager
+@asynccontextmanager
+async def lifespan(app_: FastAPI):
+    watcher = asyncio.create_task(signals.watch_closing_time())
+    try:
+        yield
+    finally:
+        watcher.cancel()
+
+
+app = FastAPI(title="GreenLoop API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

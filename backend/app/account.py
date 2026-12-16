@@ -71,6 +71,7 @@ class ProfileChange(BaseModel):
     area: Area | None = None
     address: str | None = Field(None, min_length=3, max_length=200)
     phone: str | None = Field(None, max_length=40)
+    closes_at: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 def placed(text: str) -> dict:
