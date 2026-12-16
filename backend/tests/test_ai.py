@@ -89,6 +89,14 @@ def test_next_pickup_is_thursday_at_four_in_dublin_at_least_a_day_away():
     assert (local.weekday(), local.hour) == (3, 16) and (pickup - now).days >= 1
 
 
+def test_next_pickup_is_the_next_of_the_buyers_days_at_its_time():
+    sunday = datetime(2026, 12, 13, 9, 45, tzinfo=UTC)
+    pickup = ai.next_pickup(sunday, days="1,4", at="10:30").astimezone(ai.DUBLIN)
+    assert (pickup.strftime("%A"), pickup.day, f"{pickup:%H:%M}") == ("Tuesday", 15, "10:30")
+    monday = datetime(2026, 12, 14, 9, tzinfo=UTC)
+    assert ai.next_pickup(monday, days="0", at="08:00").astimezone(ai.DUBLIN).day == 21
+
+
 def test_ask_returns_none_when_no_answer_is_valid(monkeypatch, live_mode):
     fake_providers(monkeypatch, "not json", '{"wrong": 1}')
     assert ai.ask("Write", Reply) == (None, "")

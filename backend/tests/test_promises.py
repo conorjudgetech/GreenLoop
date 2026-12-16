@@ -38,6 +38,8 @@ def build_talk(case):
     buyer = NS(
         name="Buyer",
         kind=case.buyer_kind,
+        collect_days="3",
+        collect_at="16:00",
         rules=NS(
             max_distance_km=case.buyer_reach,
             monthly_budget_cents=case.budget + case.spent,

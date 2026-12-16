@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace as NS
 
 import pytest
@@ -30,6 +31,8 @@ def make_talk(
     buyer = NS(
         name="Liberties Candle Co",
         kind=buyer_kind,
+        collect_days="3",
+        collect_at="16:00",
         rules=NS(max_distance_km=buyer_reach, monthly_budget_cents=budget, **common),
     )
     listing = NS(
@@ -392,6 +395,30 @@ def test_the_collection_time_comes_from_the_code_whatever_a_model_puts_in_its_mo
     deal = client.get(f"/api/deals/{deal_id}", headers=aine.h).json()
     assert deal["status"] == "agreed"
     assert deal["pickup_at"].startswith(ai.next_pickup().isoformat()[:16])
+
+
+def test_a_deal_is_booked_into_the_buyers_next_collection_and_the_agents_are_told_it(
+    client, demo, listing, monkeypatch
+):
+    aine, candles = demo
+    assert client.patch(
+        "/api/me", json={"collect_days": "1", "collect_at": "10:30"}, headers=candles.h
+    ).is_success
+    told = []
+    real = ai.agent_move
+    monkeypatch.setattr(ai, "agent_move", lambda talk: told.append(talk["pickup_at"]) or real(talk))
+    deal = listing(aine)["deals"][0]
+    pickup = datetime.fromisoformat(deal["pickup_at"]).astimezone(ai.DUBLIN)
+    assert (pickup.strftime("%A"), f"{pickup:%H:%M}") == ("Tuesday", "10:30")
+    assert set(told) == {pickup.astimezone(UTC).isoformat()}
+
+
+def test_collection_days_and_time_are_checked(client, signup):
+    cafe = signup()
+    for bad in ({"collect_days": "7"}, {"collect_days": "1,,2"}, {"collect_at": "25:00"}):
+        assert client.patch("/api/me", json=bad, headers=cafe.h).status_code == 422
+    me = client.patch("/api/me", json={"collect_days": "0,2,4"}, headers=cafe.h).json()
+    assert (me["collect_days"], me["collect_at"]) == ("0,2,4", "16:00")
 
 
 def test_a_first_move_that_accepts_is_an_offer_with_the_collection_time_from_the_code(monkeypatch):

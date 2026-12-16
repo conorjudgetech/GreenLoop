@@ -109,6 +109,8 @@ class Business(Base):
     lon: Mapped[float | None] = mapped_column(Float)
     phone: Mapped[str | None] = mapped_column(String(40))
     closes_at: Mapped[str | None] = mapped_column(String(5))
+    collect_days: Mapped[str] = mapped_column(String(20), default="3")
+    collect_at: Mapped[str] = mapped_column(String(5), default="16:00")
     address: Mapped[str | None] = mapped_column(String(200))
     stripe_account_id: Mapped[str | None] = mapped_column(String(80))
     payouts_ready: Mapped[bool] = mapped_column(Boolean, default=False)

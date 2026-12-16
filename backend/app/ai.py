@@ -683,10 +683,18 @@ def match(listing_text: str, wants: list[tuple[str, str]]) -> list[Fit]:
     return fits
 
 
-def next_pickup(now: datetime | None = None) -> datetime:
+def next_pickup(now: datetime | None = None, days: str = "3", at: str = "16:00") -> datetime:
     local = (now or utcnow()).astimezone(DUBLIN) + timedelta(days=1)
-    local += timedelta(days=(3 - local.weekday()) % 7)
-    return local.replace(hour=16, minute=0, second=0, microsecond=0).astimezone(UTC)
+    open_days = {int(day) for day in days.split(",") if day.strip()} or {3}
+    # See also: https://docs.python.org/3/library/datetime.html#datetime.datetime.weekday
+    while local.weekday() not in open_days:
+        local += timedelta(days=1)
+    hour, minute = map(int, at.split(":"))
+    return local.replace(hour=hour, minute=minute, second=0, microsecond=0).astimezone(UTC)
+
+
+def due(talk: dict) -> datetime:
+    return datetime.fromisoformat(talk["pickup_at"]) if talk.get("pickup_at") else next_pickup()
 
 
 def when(moment: datetime) -> str:
@@ -712,7 +720,7 @@ def simulated_move(talk: dict) -> Move:
         if last is None:
             share = 1 if talk.get("fixed_price") else 0.8
             each = min(round_50(talk["list_price_cents"] * share), talk["max_each_cents"])
-            pickup = next_pickup()
+            pickup = due(talk)
             count = f"all {quantity}" if quantity == talk["available"] else str(quantity)
             return Move(
                 action="offer",
@@ -803,7 +811,7 @@ def agent_move(talk: dict) -> Move:
         + (CARELESS if careless(talk) else "")
         + moves_left(talk)
         + "Choose one move: offer, counter, accept the other side's last terms, or walk_away. "
-        f"Collection is {when(next_pickup())}, on the buyer's round, and is not yours to change: "
+        f"Collection is {when(due(talk))}, on the buyer's round, and is not yours to change: "
         "leave pickup_at null. The message is one or two plain sentences."
     )
     answer, _ = ask(prompt, Move, order=settings.ai_move_order)

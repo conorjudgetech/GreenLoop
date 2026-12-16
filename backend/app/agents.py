@@ -1,6 +1,7 @@
 import math
 import re
 from dataclasses import dataclass
+from datetime import datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -60,6 +61,10 @@ class Talk:
     @property
     def buyer(self) -> Business:
         return self.want.business
+
+    @property
+    def pickup(self) -> datetime:
+        return ai.next_pickup(days=self.buyer.collect_days, at=self.buyer.collect_at)
 
     def floor(self, quantity: int) -> int:
         percent = self.seller.rules.floor_percent
@@ -147,6 +152,7 @@ def agent_view(
         "moves_left": moves_left,
         "fixed_price": talk.seller.rules.floor_percent == 100,
         "rules_text": "; ".join(rules_summary(me, side, talk.budget_left)),
+        "pickup_at": talk.pickup.isoformat(),
     }
     if side == "seller":
         view["floor_cents_each"] = talk.floor(1)
@@ -188,7 +194,7 @@ def negotiate(talk: Talk) -> tuple[str, list[tuple], ai.Move | None]:
         elif move.action == "accept":
             move = move.model_copy(update={"action": "offer"})
         if move.action in ("offer", "counter"):
-            move = move.model_copy(update={"pickup_at": ai.next_pickup()})
+            move = move.model_copy(update={"pickup_at": talk.pickup})
         blocked = check_move(talk, side, move)
         if blocked:
             rule, reason = blocked

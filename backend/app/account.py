@@ -40,6 +40,8 @@ def business_out(business: Business) -> dict:
         "card_last4",
         "address",
         "closes_at",
+        "collect_days",
+        "collect_at",
     )
     return {key: getattr(business, key) for key in keys}
 
@@ -70,6 +72,8 @@ class ProfileChange(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=120)
     area: Area | None = None
     address: str | None = Field(None, min_length=3, max_length=200)
+    collect_days: str | None = Field(None, pattern=r"^[0-6](,[0-6]){0,6}$")
+    collect_at: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     phone: str | None = Field(None, max_length=40)
     closes_at: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
