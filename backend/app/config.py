@@ -3,23 +3,72 @@ import os
 DEFAULT_JWT_SECRET = "greenloop-local-development-secret"
 
 
+def model_names(order: str) -> list[str]:
+    return [name.strip() for name in order.split(",") if name.strip()]
+
+
 # See also: https://12factor.net/config
 class Settings:
     def __init__(self, env: dict[str, str] | None = None) -> None:
         e = os.environ if env is None else env
         self.env = e.get("ENV", "development")
+        self.demo_mode = e.get("DEMO_MODE", "false").lower() == "true"
         self.database_url = e.get("DATABASE_URL", "sqlite:///./greenloop.db")
         self.jwt_secret = e.get("JWT_SECRET", DEFAULT_JWT_SECRET)
         self.cors_origins = e.get("CORS_ORIGINS", "http://localhost:5301").split(",")
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
 
+        self.ai_mode = e.get("AI_MODE", "simulated")
+        self.ai_read_order = e.get("AI_READ_ORDER", "azure,gemini")
+        self.ai_move_order = e.get("AI_MOVE_ORDER", "azure,gemini")
+        self.azure_openai_endpoint = e.get("AZURE_OPENAI_ENDPOINT", "")
+        self.azure_openai_deployment = e.get("AZURE_OPENAI_DEPLOYMENT", "")
+        self.gemini_api_key = e.get("GEMINI_API_KEY", "")
+
+    def modes(self) -> dict[str, str]:
+        return {
+            "ai": self.ai_mode,
+        }
+
+    def ai_ready(self, name: str) -> bool:
+        if name == "azure":
+            return bool(self.azure_openai_endpoint and self.azure_openai_deployment)
+        return name == "gemini" and bool(self.gemini_api_key)
+
+    # See also: https://12factor.net/config
+    def ai_problems(self) -> list[str]:
+        found, missing = [], False
+        for setting, order in (
+            ("AI_READ_ORDER", self.ai_read_order),
+            ("AI_MOVE_ORDER", self.ai_move_order),
+        ):
+            names = model_names(order)
+            if not names or any(name not in ("azure", "gemini") for name in names):
+                found.append(f"{setting} must list azure, gemini or both.")
+            elif not any(self.ai_ready(name) for name in names):
+                missing = True
+        if missing:
+            found.append(
+                "AI_MODE=live needs AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT, "
+                "or GEMINI_API_KEY."
+            )
+        return found
+
     def problems(self) -> list[str]:
         found = []
+        real = {"ai": "live", "payments": "stripe", "square": "live"}
+        for name, value in self.modes().items():
+            if value not in ("simulated", real[name]):
+                found.append(f"{name.upper()}_MODE must be simulated or {real[name]}.")
+        if self.ai_mode == "live":
+            found += self.ai_problems()
         if self.env == "production":
             # Source: https://www.rfc-editor.org/rfc/rfc7518#section-3.2
             if self.jwt_secret == DEFAULT_JWT_SECRET or len(self.jwt_secret) < 32:
                 found.append("Production needs its own JWT_SECRET of at least 32 characters.")
+            if not self.demo_mode:
+                found.append("Production refuses simulated payments unless DEMO_MODE=true.")
         return found
 
 

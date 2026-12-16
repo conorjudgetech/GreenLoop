@@ -60,7 +60,7 @@ api = APIRouter(prefix="/api")
 
 @api.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "mode": settings.modes()}
 
 
 for module in (
