@@ -1,3 +1,5 @@
+import pytest
+
 from app import ai
 from tests.conftest import JPEG
 
@@ -152,6 +154,56 @@ def test_withdraw_takes_a_live_listing_down(client, signup, listing):
     item = listing(aine)["listing"]
     body = client.post(f"/api/listings/{item['id']}/withdraw", headers=aine.h).json()
     assert body["status"] == "withdrawn"
+
+
+@pytest.fixture
+def browse(client, signup, listing):
+    near = signup("Finch and Marrow Deli", "Smithfield")
+    far = signup("Ebbtide Brewing", "Ringsend")
+    listing(near, "12 keep cups", price_cents=300)
+    listing(far, "20 glass jars", price_cents=0)
+    listing(far, "4 chairs", price_cents=1500)
+    me = signup()
+
+    def get(**params):
+        found = client.get("/api/listings", params=params, headers=me.h).json()
+        return [x["title"] for x in found]
+
+    return get, near, far
+
+
+def test_browse_sorts_by_nearest_price_or_newest(browse):
+    get, *_ = browse
+    assert get(sort="nearest")[0] == "Keep cups"
+    assert get(sort="price") == ["Glass jars", "Keep cups", "Chairs"]
+    assert get() == get(sort="newest") == ["Chairs", "Glass jars", "Keep cups"]
+
+
+def test_browse_shows_free_only_or_within_a_distance(browse):
+    get, *_ = browse
+    assert get(free="true") == ["Glass jars"]
+    assert get(within_km=2) == ["Keep cups"]
+
+
+def test_collect_today_leaves_out_sellers_already_closed(browse, db):
+    from app.models import Business
+
+    get, near, _ = browse
+    db.get(Business, near.id).closes_at = "00:00"
+    db.commit()
+    assert get(collect_today="true") == ["Chairs", "Glass jars"]
+
+
+def test_a_seller_is_open_later_today_until_its_closing_time():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace as NS
+
+    from app.listings import open_later_today
+
+    four, seven = datetime(2026, 12, 14, 16, tzinfo=UTC), datetime(2026, 12, 14, 19, tzinfo=UTC)
+    assert open_later_today(NS(closes_at="18:00"), four)
+    assert not open_later_today(NS(closes_at="18:00"), seven)
+    assert open_later_today(NS(closes_at=None), seven)
 
 
 def test_a_draft_says_why_its_price_was_set(client, signup, listing):

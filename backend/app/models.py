@@ -81,6 +81,7 @@ class Business(Base):
     kind: Mapped[str] = mapped_column(String(20), default="business")
     area: Mapped[str] = mapped_column(String(40))
     phone: Mapped[str | None] = mapped_column(String(40))
+    closes_at: Mapped[str | None] = mapped_column(String(5))
     stripe_account_id: Mapped[str | None] = mapped_column(String(80))
     payouts_ready: Mapped[bool] = mapped_column(Boolean, default=False)
     stripe_customer_id: Mapped[str | None] = mapped_column(String(80))

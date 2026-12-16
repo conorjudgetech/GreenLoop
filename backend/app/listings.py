@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, object_session
@@ -143,10 +146,20 @@ def draft(
     return {"drafts": [listing_out(x) for x in drafts]}
 
 
+# See also: https://docs.python.org/3/library/zoneinfo.html#using-zoneinfo
+def open_later_today(seller: Business, now: datetime) -> bool:
+    if not seller.closes_at:
+        return True
+    return now.astimezone(ai.DUBLIN).strftime("%H:%M") < seller.closes_at
+
+
 @router.get("/listings")
 def list_listings(
     q: str = "",
-    category: str | None = None,
+    sort: Literal["nearest", "price", "newest"] = "newest",
+    free: bool = False,
+    within_km: float | None = Query(None, gt=0, le=100),
+    collect_today: bool = False,
     business: Business = Depends(current_business),
     db: Session = Depends(get_db),
 ):
@@ -162,10 +175,19 @@ def list_listings(
     if q.strip():
         pattern = f"%{q.strip()}%"
         query = query.where(or_(Listing.title.ilike(pattern), Listing.description.ilike(pattern)))
-    if category:
-        query = query.where(Listing.category == category)
-    listings = db.scalars(query.order_by(Listing.published_at.desc()))
-    return [listing_out(x, business) for x in listings]
+    if free:
+        query = query.where(Listing.price_cents == 0)
+    found = list(db.scalars(query.order_by(Listing.published_at.desc())))
+    if within_km is not None:
+        found = [x for x in found if apart_km(business, x.seller) <= within_km]
+    if collect_today:
+        now = utcnow()
+        found = [x for x in found if open_later_today(x.seller, now)]
+    if sort == "nearest":
+        found.sort(key=lambda x: apart_km(business, x.seller))
+    elif sort == "price":
+        found.sort(key=lambda x: x.price_cents)
+    return [listing_out(x, business) for x in found]
 
 
 @router.get("/listings/{listing_id}")
