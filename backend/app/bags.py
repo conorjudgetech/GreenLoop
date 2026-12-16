@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import payments
+from app import payments, steps
 from app.auth import current_business
 from app.config import settings
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -85,10 +85,22 @@ def order_for_business(order: BagOrder) -> dict:
     return as_dict(order, exclude=("code", "token", "payment_ref"))
 
 
+def bag_pass(order: BagOrder) -> dict:
+    bag = order.bag
+    return {
+        "code": order.code,
+        "scan_url": f"/scan/bags/{bag.id}?code={order.code}",
+        "number": steps.pass_number(order.code, order.id),
+        "item": bag.title,
+        "collect_to": bag.collect_to.isoformat(),
+        "price_cents": bag.price_cents,
+    }
+
+
 def order_out(db: Session, order: BagOrder) -> dict:
     ready = order.status in ("paid", "collected")
     return {
-        "pass": None,
+        "pass": bag_pass(order) if ready else None,
         "token": order.token,
         "email": order.email,
         "status": order.status,

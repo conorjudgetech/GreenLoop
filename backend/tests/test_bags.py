@@ -351,3 +351,12 @@ def test_a_payment_for_a_lapsed_order_is_refunded(client, db, bag, stripe_mode):
     db.commit()
     signed_post(client, completed(checkout_session(stored.id)))
     assert stripe_mode["refund"] == {"payment_intent": "pi_bag"}
+
+
+def test_scanning_a_bag_pass_collects_that_order(client, bag):
+    cafe, made = bag()
+    placed = order(client, made["id"]).json()["order"]
+    scan = client.get(f"/api/public/orders/{placed['token']}").json()["pass"]["scan_url"]
+    code = scan.split("code=")[1]
+    assert collect(client, cafe, made["id"], code).json()["status"] == "collected"
+    assert client.get(f"/api/public/orders/{placed['token']}").json()["status"] == "collected"

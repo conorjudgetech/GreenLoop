@@ -349,3 +349,19 @@ def test_a_buyer_with_no_card_pays_after_the_seller_approves_last(client, agreed
     act(client, candles, deal_id, "approve")
     assert act(client, aine, deal_id, "approve").json()["deal"]["status"] == "approved"
     assert act(client, candles, deal_id, "approve").json()["deal"]["status"] == "paid"
+
+
+def test_the_pass_has_a_number_the_item_and_who_it_is_from_and_for(client, agreed):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    card = client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).json()
+    assert card["number"].startswith(f"GL-{card['code']}-") and len(card["number"]) == 12
+    assert (card["item"], card["from"], card["to"]) == (
+        "12 keep cups",
+        "Áine's Café",
+        "Liberties Candle Co",
+    )
+    assert (
+        card["number"]
+        == client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).json()["number"]
+    )

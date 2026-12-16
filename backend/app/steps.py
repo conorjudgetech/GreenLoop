@@ -1,3 +1,4 @@
+import hashlib
 import math
 from datetime import datetime
 
@@ -28,6 +29,16 @@ def origin_words(listing: Listing, own: bool) -> str:
     if kind == "till":
         return f"from {whose} till"
     return "by hand"
+
+
+PASS_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+def pass_number(code: str, key: str) -> str:
+    # See also: https://docs.python.org/3/library/hashlib.html#hashlib.sha256
+    digest = hashlib.sha256(key.encode()).digest()
+    tail = "".join(PASS_LETTERS[byte % len(PASS_LETTERS)] for byte in digest[:4])
+    return f"GL-{code}-{tail}"
 
 
 # See also: https://docs.python.org/3/library/string.html#format-specification-mini-language

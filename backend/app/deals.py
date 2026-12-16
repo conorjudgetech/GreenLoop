@@ -360,7 +360,16 @@ def get_pass(
     deal = party_deal(db, deal_id, business)
     require(business.id == deal.buyer_id, 403, "buyer_only", "Only the buyer has the pass.")
     require(ready_for_handover(deal), 409, "no_pass", "The pass is ready once the deal is.")
-    return {"code": deal.pass_code, "scan_url": f"/scan/{deal.id}?code={deal.pass_code}"}
+    return {
+        "code": deal.pass_code,
+        "scan_url": f"/scan/{deal.id}?code={deal.pass_code}",
+        "number": steps.pass_number(deal.pass_code or "", deal.id),
+        "item": steps.counted(deal.quantity, deal.listing),
+        "from": deal.seller.name,
+        "to": deal.buyer.name,
+        "pickup_at": deal.pickup_at.isoformat() if deal.pickup_at else None,
+        "price_cents": deal.price_cents,
+    }
 
 
 class Scan(BaseModel):
