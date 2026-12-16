@@ -45,6 +45,13 @@ class Settings:
         self.square_app_secret = e.get("SQUARE_APP_SECRET", "")
         self.square_base_url = e.get("SQUARE_BASE_URL", "https://connect.squareupsandbox.com")
 
+        self.smtp_host = e.get("SMTP_HOST", "")
+        # Source: https://www.rfc-editor.org/rfc/rfc8314#section-3.3
+        self.smtp_port = int(e.get("SMTP_PORT") or "587")
+        self.smtp_user = e.get("SMTP_USER", "")
+        self.smtp_password = e.get("SMTP_PASSWORD", "")
+        self.mail_from = e.get("MAIL_FROM") or "GreenLoop <hello@greenloop.ie>"
+
     def modes(self) -> dict[str, str]:
         return {"ai": self.ai_mode, "payments": self.payments_mode, "square": self.square_mode}
 

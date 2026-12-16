@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import ai, payments, push, steps
+from app import ai, mail, payments, push, steps
 from app.auth import current_business, optional_business
 from app.config import settings
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -149,6 +149,7 @@ def ordered(db: Session, order: BagOrder) -> None:
     start, end = (moment.astimezone(ai.DUBLIN) for moment in (bag.collect_from, bag.collect_to))
     text = f"To collect {start:%H:%M} to {end:%H:%M}."
     push.later(db, bag.business_id, f"{bag.title} ordered", text, f"/bag/{bag.id}")
+    mail.bag_pass(db, order, bag)
 
 
 def start_checkout(order: BagOrder) -> str:

@@ -349,6 +349,19 @@ class Identity(Base):
     created_at: Mapped[datetime] = created_column()
 
 
+class Mail(Base):
+    __tablename__ = "outbox"
+    id: Mapped[str] = id_column()
+    email: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(200))
+    text: Mapped[str] = mapped_column(Text)
+    html: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="Sending")
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = created_column()
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 def handovers(db: Session, business: Business, other: Business | None = None) -> int:
     query = select(func.count(Deal.id)).where(
         Deal.status == "completed",

@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app import bags
 from app.config import settings
 from app.db import utcnow
-from app.models import Bag, BagOrder
+from app.models import Bag, BagOrder, Mail
 from tests.conftest import JPEG
 from tests.test_payments import SECRET, signed_post
 
@@ -425,3 +425,30 @@ def test_scanning_a_bag_pass_collects_that_order(client, bag):
     code = scan.split("code=")[1]
     assert collect(client, cafe, made["id"], code).json()["status"] == "collected"
     assert client.get(f"/api/public/orders/{placed['token']}").json()["status"] == "collected"
+
+
+def test_a_paid_order_emails_the_pass_with_the_shop_contents_window_code_and_link(client, db, bag):
+    _, made = bag(collect_from="2030-06-14T16:30:00+00:00", collect_to="2030-06-14T17:00:00+00:00")
+    placed = order(client, made["id"]).json()["order"]
+    kept = db.scalars(select(Mail)).one()
+    assert (kept.email, kept.subject) == ("ciara@example.ie", "Your bag from Áine's Café")
+    for words in (
+        "Pastries and a sandwich",
+        "Áine's Café, Stoneybatter",
+        "Collect Friday 14 June, 17:30 to 18:00",
+        f"Code {placed['code']}",
+        f"/orders/{placed['token']}",
+    ):
+        assert words in kept.text, words
+    assert f">{placed['code']}</p>" in kept.html and f"/orders/{placed['token']}" in kept.html
+    assert "Áine&#x27;s Café" in kept.html
+
+
+def test_an_order_waiting_for_checkout_is_emailed_once_it_is_paid(client, db, bag, stripe_mode):
+    _, made = bag()
+    token = order(client, made["id"]).json()["order"]["token"]
+    assert db.scalars(select(Mail)).all() == []
+    event = completed(checkout_session(order_id(db, token)))
+    signed_post(client, event)
+    signed_post(client, event)
+    assert [kept.email for kept in db.scalars(select(Mail))] == ["ciara@example.ie"]
