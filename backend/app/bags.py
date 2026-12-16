@@ -1,11 +1,14 @@
+import secrets
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app import payments
 from app.auth import current_business
+from app.config import settings
 from app.db import as_dict, get_db, get_or_404, require, utcnow
 from app.models import Bag, BagOrder, Business
 
@@ -26,6 +29,10 @@ BAG_KEYS = (
 )
 
 
+def lock_bag(db: Session, bag_id: str) -> None:
+    db.execute(update(Bag).where(Bag.id == bag_id).values(status=Bag.status))
+
+
 def holding(now: datetime):
     reserved = (BagOrder.status == "reserved") & (BagOrder.created_at > now - HOLD)
     return or_(BagOrder.status.in_(("paid", "collected")), reserved)
@@ -34,6 +41,16 @@ def holding(now: datetime):
 def taken(db: Session, bag: Bag) -> int:
     query = select(func.count(BagOrder.id)).where(BagOrder.bag_id == bag.id, holding(utcnow()))
     return db.scalar(query) or 0
+
+
+def drop_stale(db: Session, bag: Bag) -> None:
+    stale = select(BagOrder).where(
+        BagOrder.bag_id == bag.id,
+        BagOrder.status == "reserved",
+        BagOrder.created_at <= utcnow() - HOLD,
+    )
+    for order in db.scalars(stale):
+        order.status = "cancelled"
 
 
 def is_open(bag: Bag) -> bool:
@@ -61,10 +78,74 @@ def own_bag_out(db: Session, bag: Bag) -> dict:
     }
 
 
+def order_for_business(order: BagOrder) -> dict:
+    return as_dict(order, exclude=("code", "token", "payment_ref"))
+
+
+def order_out(db: Session, order: BagOrder) -> dict:
+    ready = order.status in ("paid", "collected")
+    return {
+        "pass": None,
+        "token": order.token,
+        "email": order.email,
+        "status": order.status,
+        "code": order.code if ready else None,
+        "paid_at": order.paid_at.isoformat() if order.paid_at else None,
+        "collected_at": order.collected_at.isoformat() if order.collected_at else None,
+        "bag": public_bag(db, order.bag),
+    }
+
+
 def own_bag(db: Session, bag_id: str, business: Business) -> Bag:
     bag = get_or_404(db, Bag, bag_id, "That bag")
     require(bag.business_id == business.id, 403, "not_yours", "That bag is not yours.")
     return bag
+
+
+def new_code(db: Session, bag: Bag) -> str:
+    used = set(db.scalars(select(BagOrder.code).where(BagOrder.bag_id == bag.id)))
+    while True:
+        # Source: https://docs.python.org/3/library/secrets.html#secrets.randbelow
+        code = f"{secrets.randbelow(10_000):04d}"
+        if code not in used:
+            return code
+
+
+def mark_paid(order: BagOrder, payment_ref: str) -> None:
+    order.status, order.payment_ref, order.paid_at = "paid", payment_ref, utcnow()
+
+
+def start_checkout(order: BagOrder) -> str:
+    bag, business = order.bag, order.bag.business
+    intent = {"metadata": {"bag_order_id": order.id}}
+    if business.stripe_account_id and business.payouts_ready:
+        intent["transfer_data"] = {"destination": business.stripe_account_id}
+    product = {"name": bag.title, "description": f"From {business.name} on GreenLoop"}
+    expires = utcnow() + timedelta(minutes=CHECKOUT_MINUTES)
+    session = payments.stripe_api().checkout.Session.create(
+        mode="payment",
+        # Source: https://docs.stripe.com/api/checkout/sessions/create?api-version=2024-12-18.acacia#create_checkout_session-payment_method_types
+        payment_method_types=["card"],
+        line_items=[
+            {
+                "quantity": 1,
+                "price_data": {
+                    "currency": "eur",
+                    "unit_amount": bag.price_cents,
+                    "product_data": product,
+                },
+            }
+        ],
+        payment_intent_data=intent,
+        metadata={"bag_order_id": order.id},
+        client_reference_id=order.id,
+        customer_email=order.email,
+        expires_at=int(expires.timestamp()),
+        # Source: https://docs.stripe.com/payments/checkout/custom-success-page?payment-ui=stripe-hosted#modify-the-success-url
+        success_url=f"{settings.public_url}/orders/{order.token}?session_id={{CHECKOUT_SESSION_ID}}",
+        cancel_url=f"{settings.public_url}/bags/{bag.id}",
+    )
+    return session.url
 
 
 class NewBag(BaseModel):
@@ -124,7 +205,9 @@ def get_bag(
     bag_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
 ):
     bag = own_bag(db, bag_id, business)
-    return {**own_bag_out(db, bag)}
+    query = select(BagOrder).where(BagOrder.bag_id == bag.id, holding(utcnow()))
+    orders = db.scalars(query.order_by(BagOrder.created_at))
+    return {**own_bag_out(db, bag), "orders": [order_for_business(order) for order in orders]}
 
 
 @router.post("/bags/{bag_id}/close")
@@ -135,3 +218,48 @@ def close_bag(
     bag.status = "closed"
     db.commit()
     return own_bag_out(db, bag)
+
+
+class PlaceOrder(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
+
+
+@router.post("/public/bags/{bag_id}/orders", status_code=201)
+def place_order(bag_id: str, body: PlaceOrder, db: Session = Depends(get_db)):
+    lock_bag(db, bag_id)
+    bag = get_or_404(db, Bag, bag_id, "That bag")
+    require(is_open(bag), 409, "closed", "This bag is closed.")
+    drop_stale(db, bag)
+    email = body.email.lower()
+    same = select(BagOrder.id).where(
+        BagOrder.bag_id == bag.id, BagOrder.email == email, holding(utcnow())
+    )
+    require(db.scalar(same) is None, 409, "already_ordered", "That email has an order here.")
+    require(taken(db, bag) < bag.quantity, 409, "sold_out", "Sold out.")
+    order = BagOrder(
+        bag_id=bag.id, email=email, code=new_code(db, bag), token=secrets.token_urlsafe(24)
+    )
+    db.add(order)
+    if not payments.live():
+        mark_paid(order, f"sim_{secrets.token_hex(8)}")
+        db.commit()
+        return {"order": order_out(db, order)}
+    db.commit()
+    try:
+        checkout_url = start_checkout(order)
+    except Exception:
+        order.status = "cancelled"
+        db.commit()
+        raise
+    return {"order": order_out(db, order), "checkout_url": checkout_url}
+
+
+@router.get("/public/orders/{token}")
+def read_order(token: str, session_id: str = "", db: Session = Depends(get_db)):
+    order = db.scalar(select(BagOrder).where(BagOrder.token == token))
+    require(order is not None, 404, "not_found", "That order was not found.")
+    if session_id and payments.live() and order.status == "reserved":
+        session = payments.stripe_api().checkout.Session.retrieve(session_id)
+        if (session.get("metadata") or {}).get("bag_order_id") == order.id:
+            db.refresh(order)
+    return order_out(db, order)

@@ -2,10 +2,12 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app import bags
 from app.auth import current_business
 from app.db import as_dict, get_db
 from app.deals import deal_out, expire_old
 from app.models import (
+    BagOrder,
     Business,
     Deal,
     Signal,
@@ -43,7 +45,12 @@ def today(business: Business = Depends(current_business), db: Session = Depends(
     deals = list(db.scalars(query.order_by(Deal.created_at.desc())))
     cards = [deal_out(deal, business) for deal in deals]
     found = select(Signal).where(Signal.business_id == business.id, Signal.status == "new")
+    mine = select(BagOrder).where(BagOrder.status.in_(("paid", "collected")))
     return {
+        "orders": [
+            bags.order_out(db, order)
+            for order in db.scalars(mine.order_by(BagOrder.created_at.desc()))
+        ],
         "needs_you": [card for card in cards if card["needs_you"]],
         "suggestions": [as_dict(s) for s in db.scalars(found.order_by(Signal.created_at.desc()))],
     }
