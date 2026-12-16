@@ -8,6 +8,7 @@ from app import (
     account,
     agents,
     deals,
+    home,
     listings,
     say,
     wants,
@@ -69,6 +70,7 @@ for module in (
     wants,
     agents,
     deals,
+    home,
     say,
 ):
     api.include_router(module.router)
