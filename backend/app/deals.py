@@ -385,7 +385,9 @@ def scan(
 async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
     event = payments.read_webhook(await request.body(), request.headers.get("stripe-signature", ""))
     thing = event["data"]["object"]
-    if event["type"] == "checkout.session.completed":
+    if event["type"] == "checkout.session.completed" and thing.get("mode") == "setup":
+        payments.keep_card(db, thing["id"])
+    elif event["type"] == "checkout.session.completed":
         deal = db.get(Deal, (thing.get("metadata") or {}).get("deal_id", ""))
         if deal is not None:
             lock_deal(db, deal)

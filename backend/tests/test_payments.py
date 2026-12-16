@@ -2,8 +2,63 @@ import hashlib
 import hmac
 import json
 import time
+from types import SimpleNamespace as NS
+
+import pytest
+import stripe
+
+from app import payments
+from app.config import settings
+from app.models import Business, Deal
 
 SECRET = "whsec_test_secret"
+
+
+@pytest.fixture
+def stripe_mode(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(settings, "payments_mode", "stripe")
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_fake")
+    monkeypatch.setattr(settings, "stripe_webhook_secret", SECRET)
+
+    def record(name, result=None):
+        def call(*args, **kwargs):
+            calls[name] = args or kwargs
+            return result
+
+        return call
+
+    monkeypatch.setattr(
+        stripe.checkout.Session,
+        "create",
+        record("checkout", NS(url="https://checkout.stripe.test/s")),
+    )
+    monkeypatch.setattr(stripe.PaymentIntent, "capture", record("capture", NS(transfer_data=None)))
+    monkeypatch.setattr(stripe.PaymentIntent, "cancel", record("cancel"))
+    made = stripe.StripeResponse('{"id": "acct_123"}', 200, {})
+    monkeypatch.setattr(stripe.StripeClient, "raw_request", record("account", made))
+    monkeypatch.setattr(
+        stripe.AccountLink, "create", record("link", NS(url="https://connect.stripe.test/onboard"))
+    )
+    monkeypatch.setattr(stripe.Customer, "create", record("customer", NS(id="cus_123")))
+    monkeypatch.setattr(stripe.checkout.Session, "retrieve", record("retrieve", setup_session()))
+    monkeypatch.setattr(stripe.PaymentMethod, "detach", record("detach"))
+    monkeypatch.setattr(
+        stripe.PaymentIntent,
+        "create",
+        record("hold", {"id": "pi_card", "status": "requires_capture"}),
+    )
+    return calls
+
+
+def setup_session(customer="cus_123", status="complete"):
+    method = {"id": "pm_card", "type": "card", "card": {"brand": "mastercard", "last4": "4444"}}
+    return {
+        "id": "cs_setup",
+        "status": status,
+        "customer": customer,
+        "setup_intent": {"id": "seti_1", "payment_method": method},
+    }
 
 
 def signed_post(client, event, secret=SECRET):
@@ -47,6 +102,223 @@ def test_simulated_payouts_are_ready_at_once(client, signup):
 
 def test_the_webhook_does_not_exist_with_simulated_payments(client):
     assert signed_post(client, completed_checkout("x")).status_code == 404
+
+
+def test_buyer_approval_opens_a_checkout_with_a_manual_capture_hold(client, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    body = approve_both(client, aine, candles, deal_id)
+    assert body["checkout_url"] == "https://checkout.stripe.test/s"
+    assert body["deal"]["status"] == "approved"
+    sent = stripe_mode["checkout"]
+    assert sent["payment_intent_data"]["capture_method"] == "manual"
+    assert sent["line_items"][0]["price_data"]["unit_amount"] == 5400
+    assert sent["line_items"][0]["price_data"]["currency"] == "eur"
+    assert sent["metadata"] == {"deal_id": deal_id}
+
+
+def test_a_signed_checkout_webhook_marks_the_deal_paid(client, db, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    assert signed_post(client, completed_checkout(deal_id)).json() == {"received": True}
+    db.expire_all()
+    deal = db.get(Deal, deal_id)
+    assert (deal.status, deal.payment_ref) == ("paid", "pi_123") and deal.pass_code
+
+
+def test_the_same_checkout_webhook_sent_twice_leaves_the_hold_alone(
+    client, db, agreed, stripe_mode
+):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    for _ in range(2):
+        assert signed_post(client, completed_checkout(deal_id)).status_code == 200
+    deal = db.get(Deal, deal_id)
+    assert (deal.status, deal.payment_ref) == ("paid", "pi_123")
+    assert "cancel" not in stripe_mode
+
+
+def test_a_webhook_with_a_bad_signature_is_refused(client, agreed, stripe_mode):
+    r = signed_post(client, completed_checkout(agreed[2]), secret="whsec_wrong")
+    assert r.status_code == 400 and r.json()["error"]["code"] == "bad_signature"
+
+
+def test_handover_captures_the_held_payment(client, db, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    signed_post(client, completed_checkout(deal_id))
+    code = client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).json()["code"]
+    client.post(f"/api/deals/{deal_id}/scan", json={"code": code}, headers=aine.h)
+    assert stripe_mode["capture"] == ("pi_123",)
+
+
+def test_cancelling_a_paid_deal_releases_the_hold(client, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    signed_post(client, completed_checkout(deal_id))
+    client.post(f"/api/deals/{deal_id}/cancel", headers=candles.h)
+    assert stripe_mode["cancel"] == ("pi_123",)
+
+
+def test_stripe_payouts_create_an_express_account_and_link(client, db, signup, stripe_mode):
+    aine = signup()
+    assert client.post("/api/payouts/start", headers=aine.h).json() == {
+        "url": "https://connect.stripe.test/onboard"
+    }
+    _, method, path = stripe_mode["account"]
+    assert (method, path) == ("post", "/v2/core/accounts")
+    assert stripe_mode["link"]["account"] == "acct_123"
+    assert db.get(Business, aine.id).stripe_account_id == "acct_123"
+
+
+def test_a_new_stripe_account_can_take_transfers_and_gets_the_express_dashboard(
+    signup, db, stripe_mode, monkeypatch
+):
+    asked = {}
+
+    def raw_request(self, method, path, **body):
+        asked.update(body)
+        return stripe.StripeResponse('{"id": "acct_456"}', 200, {})
+
+    monkeypatch.setattr(stripe.StripeClient, "raw_request", raw_request)
+    aine = db.get(Business, signup().id)
+    assert payments.new_account(aine, stripe) == "acct_456"
+    assert (asked["display_name"], asked["dashboard"]) == (aine.name, "express")
+    assert asked["identity"] == {"country": "ie"}
+    transfers = asked["configuration"]["recipient"]["capabilities"]["stripe_balance"]
+    assert transfers == {"stripe_transfers": {"requested": True}}
+    assert asked["stripe_version"] == payments.ACCOUNTS_VERSION
+
+
+def test_account_updated_webhook_sets_payouts_ready(client, db, signup, stripe_mode):
+    aine = signup()
+    client.post("/api/payouts/start", headers=aine.h)
+    account = {
+        "id": "acct_123",
+        "object": "account",
+        "charges_enabled": True,
+        "payouts_enabled": True,
+    }
+    signed_post(
+        client,
+        {"id": "evt_2", "object": "event", "type": "account.updated", "data": {"object": account}},
+    )
+    assert client.get("/api/me", headers=aine.h).json()["payouts_ready"] is True
+
+
+def test_a_checkout_finished_after_cancelling_is_released(client, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    client.post(f"/api/deals/{deal_id}/cancel", headers=candles.h)
+    signed_post(client, completed_checkout(deal_id))
+    assert stripe_mode["cancel"] == ("pi_123",)
+
+
+def card_of(client, party):
+    me = client.get("/api/me", headers=party.h).json()
+    return me["card_brand"], me["card_last4"]
+
+
+def add_card(client, party):
+    client.post("/api/card/start", headers=party.h)
+    return client.post("/api/card/finish", json={"session_id": "cs_setup"}, headers=party.h)
+
+
+def test_a_simulated_card_is_saved_at_once_as_visa_4242(client, signup):
+    aine = signup()
+    assert card_of(client, aine) == (None, None)
+    assert client.post("/api/card/start", headers=aine.h).json() == {"url": "/settings?card=added"}
+    assert card_of(client, aine) == ("visa", "4242")
+
+
+def test_removing_a_card_clears_it(client, signup):
+    aine = signup()
+    client.post("/api/card/start", headers=aine.h)
+    assert client.delete("/api/card", headers=aine.h).json() == {
+        "card_brand": None,
+        "card_last4": None,
+    }
+    assert card_of(client, aine) == (None, None)
+
+
+def test_finishing_a_card_does_not_exist_with_simulated_payments(client, signup):
+    aine = signup()
+    r = client.post("/api/card/finish", json={"session_id": "cs_setup"}, headers=aine.h)
+    assert r.status_code == 404
+
+
+def test_adding_a_card_opens_a_setup_checkout_for_a_new_customer(client, db, signup, stripe_mode):
+    aine = signup()
+    r = client.post("/api/card/start", headers=aine.h)
+    assert r.json() == {"url": "https://checkout.stripe.test/s"}
+    assert stripe_mode["customer"]["email"] == aine.email
+    sent = stripe_mode["checkout"]
+    assert (sent["mode"], sent["currency"], sent["customer"]) == ("setup", "eur", "cus_123")
+    assert sent["payment_method_types"] == ["card"]
+    assert "{CHECKOUT_SESSION_ID}" in sent["success_url"]
+    assert "line_items" not in sent
+    assert db.get(Business, aine.id).stripe_customer_id == "cus_123"
+
+
+def test_returning_from_the_setup_checkout_saves_the_card(client, db, signup, stripe_mode):
+    aine = signup()
+    assert add_card(client, aine).json() == {"card_brand": "mastercard", "card_last4": "4444"}
+    assert stripe_mode["retrieve"] == ("cs_setup",)
+    assert db.get(Business, aine.id).card_payment_method_id == "pm_card"
+
+
+def test_a_setup_checkout_for_another_business_saves_no_card_for_you(
+    client, signup, stripe_mode, monkeypatch
+):
+    aine = signup()
+    client.post("/api/card/start", headers=aine.h)
+    monkeypatch.setattr(
+        stripe.checkout.Session,
+        "retrieve",
+        lambda *args, **kwargs: setup_session(customer="cus_other"),
+    )
+    r = client.post("/api/card/finish", json={"session_id": "cs_setup"}, headers=aine.h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "card_not_saved"
+    assert card_of(client, aine) == (None, None)
+
+
+def test_an_unfinished_setup_checkout_saves_no_card(client, signup, stripe_mode, monkeypatch):
+    aine = signup()
+    client.post("/api/card/start", headers=aine.h)
+    monkeypatch.setattr(
+        stripe.checkout.Session, "retrieve", lambda *args, **kwargs: setup_session(status="open")
+    )
+    r = client.post("/api/card/finish", json={"session_id": "cs_setup"}, headers=aine.h)
+    assert r.status_code == 409
+
+
+def test_a_setup_checkout_webhook_saves_the_card(client, signup, stripe_mode):
+    aine = signup()
+    client.post("/api/card/start", headers=aine.h)
+    session = {
+        "id": "cs_setup",
+        "object": "checkout.session",
+        "mode": "setup",
+        "customer": "cus_123",
+        "setup_intent": "seti_1",
+    }
+    signed_post(
+        client,
+        {
+            "id": "evt_3",
+            "object": "event",
+            "type": "checkout.session.completed",
+            "data": {"object": session},
+        },
+    )
+    assert card_of(client, aine) == ("mastercard", "4444")
+
+
+def test_removing_a_stripe_card_detaches_it(client, signup, stripe_mode):
+    aine = signup()
+    add_card(client, aine)
+    client.delete("/api/card", headers=aine.h)
+    assert stripe_mode["detach"] == ("pm_card",)
+    assert card_of(client, aine) == (None, None)
 
 
 def handed_over(client, aine, candles, deal_id):

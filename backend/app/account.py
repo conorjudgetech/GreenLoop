@@ -25,6 +25,8 @@ def business_out(business: Business) -> dict:
         "kind",
         "area",
         "payouts_ready",
+        "card_brand",
+        "card_last4",
     )
     return {key: getattr(business, key) for key in keys}
 

@@ -1,11 +1,13 @@
 import secrets
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import current_business
 from app.config import settings
-from app.db import ApiError, get_db
+from app.db import ApiError, get_db, require
 from app.models import Business, Deal
 
 router = APIRouter()
@@ -134,3 +136,96 @@ def payouts_link(db: Session, business: Business, stripe) -> str:
         type="account_onboarding",
     )
     return link.url
+
+
+SIMULATED_CARD = {
+    "card_payment_method_id": "pm_sim_visa",
+    "card_brand": "visa",
+    "card_last4": "4242",
+}
+
+
+def card_out(business: Business) -> dict:
+    return {"card_brand": business.card_brand, "card_last4": business.card_last4}
+
+
+def keep_card(db: Session, session_id: str) -> Business | None:
+    # Source: https://docs.stripe.com/payments/checkout/save-and-reuse?payment-ui=stripe-hosted#retrieve-the-setupintent
+    # Source: https://docs.stripe.com/expand#expanding-multiple-levels
+    session = stripe_api().checkout.Session.retrieve(
+        session_id, expand=["setup_intent.payment_method"]
+    )
+    if session["status"] != "complete":
+        return None
+    method = session["setup_intent"]["payment_method"]
+    customer = select(Business).where(Business.stripe_customer_id == session["customer"])
+    business = db.scalar(customer)
+    if business is None or method["type"] != "card":
+        return None
+    business.card_payment_method_id = method["id"]
+    business.card_brand = method["card"]["brand"]
+    business.card_last4 = method["card"]["last4"]
+    return business
+
+
+@router.post("/card/start")
+def start_card(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    if not live():
+        for key, value in SIMULATED_CARD.items():
+            setattr(business, key, value)
+        db.commit()
+        return {"url": "/settings?card=added"}
+    stripe = stripe_api()
+    if not business.stripe_customer_id:
+        # Source: https://docs.stripe.com/api/customers/create
+        customer = stripe.Customer.create(
+            email=business.email, name=business.name, metadata={"business_id": business.id}
+        )
+        business.stripe_customer_id = customer.id
+        db.commit()
+    # Source: https://docs.stripe.com/payments/checkout/save-and-reuse?payment-ui=stripe-hosted#create-a-checkout-session
+    # Source: https://docs.stripe.com/api/checkout/sessions/create?api-version=2024-12-18.acacia
+    session = stripe.checkout.Session.create(
+        mode="setup",
+        payment_method_types=["card"],
+        currency="eur",
+        customer=business.stripe_customer_id,
+        client_reference_id=business.id,
+        metadata={"business_id": business.id},
+        success_url=f"{settings.public_url}/settings?card_session={{CHECKOUT_SESSION_ID}}",
+        cancel_url=f"{settings.public_url}/settings",
+    )
+    return {"url": session.url}
+
+
+class CardSession(BaseModel):
+    session_id: str = Field(min_length=1, max_length=255)
+
+
+@router.post("/card/finish")
+def finish_card(
+    body: CardSession,
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    require(live(), 404, "not_found", "Payments are simulated, so the card is saved at once.")
+    saved = keep_card(db, body.session_id)
+    require(
+        saved is not None and saved.id == business.id,
+        409,
+        "card_not_saved",
+        "That card was not saved.",
+    )
+    db.commit()
+    return card_out(business)
+
+
+@router.delete("/card")
+def remove_card(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    if live() and business.card_payment_method_id:
+        # Source: https://docs.stripe.com/api/payment_methods/detach
+        stripe_api().PaymentMethod.detach(business.card_payment_method_id)
+    for key in SIMULATED_CARD:
+        setattr(business, key, None)
+    db.commit()
+    return card_out(business)
