@@ -153,6 +153,7 @@ def list_listings(
         .where(
             Listing.status == "live",
             Listing.seller_id != business.id,
+            Business.deleted_at.is_(None),
         )
     )
     if q.strip():

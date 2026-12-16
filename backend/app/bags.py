@@ -268,6 +268,15 @@ def collect(
     return order_for_business(order)
 
 
+@router.get("/public/bags/{bag_id}")
+def read_bag(
+    bag_id: str,
+    db: Session = Depends(get_db),
+):
+    bag = get_or_404(db, Bag, bag_id, "That bag")
+    require(bag.business.deleted_at is None, 404, "not_found", "That bag was not found.")
+
+
 class PlaceOrder(BaseModel):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
 

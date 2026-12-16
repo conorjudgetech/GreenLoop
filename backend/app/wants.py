@@ -40,6 +40,7 @@ def find_matches(db: Session, listing: Listing, limit: int = 3) -> list[Match]:
         .where(
             Want.business_id != seller.id,
             Want.met_at.is_(None),
+            Business.deleted_at.is_(None),
         )
     )
     distances = {}

@@ -52,7 +52,7 @@ def current_business(
     if not authorization or not authorization.lower().startswith("bearer "):
         raise ApiError(401, "not_signed_in", "Please sign in.")
     business = db.get(Business, read_token(authorization[7:]))
-    if business is None:
+    if business is None or business.deleted_at is not None:
         raise ApiError(401, "not_signed_in", "Please sign in again.")
     return business
 

@@ -84,6 +84,14 @@ def test_match_ignores_businesses_beyond_the_seller_distance(db, signup, want, l
     assert matches_for(db, listing(aine, publish=False)["id"]) == []
 
 
+def test_match_ignores_own_wants_and_deleted_businesses(client, db, signup, want, listing):
+    aine, candles = signup(), signup("Liberties Candle Co", "The Liberties")
+    want(aine, JARS)
+    want(candles, JARS)
+    client.delete("/api/me", headers=candles.h)
+    assert matches_for(db, listing(aine, publish=False)["id"]) == []
+
+
 def test_the_best_fit_comes_first_whoever_asks(client, db, signup, want, listing):
     aine = signup()
     want(signup("Bakery Bistro", "Smithfield"), "bread and rolls, bread for staff", "food_beverage")

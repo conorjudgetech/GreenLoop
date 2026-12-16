@@ -314,6 +314,12 @@ def test_withdrawing_is_refused_while_a_deal_is_open(client, agreed, db):
     assert client.post(f"/api/listings/{listing_id}/withdraw", headers=aine.h).status_code == 409
 
 
+def test_deleting_an_account_cancels_its_open_deals(client, db, agreed):
+    aine, candles, deal_id = agreed
+    client.delete("/api/me", headers=candles.h)
+    assert detail(client, aine, deal_id)["status"] == "cancelled"
+
+
 def test_the_money_is_held_when_the_seller_approves_last_and_the_buyer_has_a_card(client, agreed):
     aine, candles, deal_id = agreed
     client.post("/api/card/start", headers=candles.h)

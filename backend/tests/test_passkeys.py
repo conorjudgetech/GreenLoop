@@ -476,6 +476,12 @@ def test_only_the_parties_can_ask_for_a_deal_passkey(client, agreed, signup):
     assert ask(client, other, agreed[2]).status_code == 403
 
 
+def test_deleting_the_account_removes_its_passkeys(client, db, signed):
+    aine = signed[0]
+    assert client.delete("/api/me", headers=aine.h).status_code == 204
+    assert db.scalar(select(Passkey)) is None and db.scalar(select(Deal.status)) == "cancelled"
+
+
 def test_an_unknown_passkeys_setting_is_refused():
     assert Settings({"PASSKEYS": "sometimes"}).problems() == [
         "PASSKEYS must be optional or required."

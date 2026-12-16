@@ -80,6 +80,7 @@ class Business(Base):
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(20), default="business")
     area: Mapped[str] = mapped_column(String(40))
+    phone: Mapped[str | None] = mapped_column(String(40))
     stripe_account_id: Mapped[str | None] = mapped_column(String(80))
     payouts_ready: Mapped[bool] = mapped_column(Boolean, default=False)
     stripe_customer_id: Mapped[str | None] = mapped_column(String(80))
@@ -87,6 +88,7 @@ class Business(Base):
     card_brand: Mapped[str | None] = mapped_column(String(20))
     card_last4: Mapped[str | None] = mapped_column(String(4))
     created_at: Mapped[datetime] = created_column()
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     rules: Mapped["Rules"] = relationship(lazy="joined")
 
 
