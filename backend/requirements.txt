@@ -7,3 +7,6 @@ pyjwt==2.15.1
 python-multipart==0.0.34
 tzdata==2026.6
 pydantic==2.12.5
+google-genai==2.8.0
+openai==3.66.0
+azure-identity==1.27.1

@@ -120,10 +120,11 @@ def draft(
     db: Session = Depends(get_db),
 ):
     require(bool(photo or text.strip()), 422, "nothing_to_draft", "Add a photo or a line of text.")
-    photo_url = None
+    image, photo_url = None, None
     if photo:
         data, media_type, photo_url = save_photo(db, business, photo)
-    items, model = ai.draft(text.strip(), (photo.filename or "") if photo else "")
+        image = (data, media_type)
+    items, model = ai.draft(text.strip(), image, (photo.filename or "") if photo else "")
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
     source = "photo" if photo else "text"
     drafts = make_drafts(db, business, items, source, model, photo_url, text)

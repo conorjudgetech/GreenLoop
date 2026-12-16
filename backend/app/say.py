@@ -22,7 +22,7 @@ def read_words(
     if kind == "request":
         wanted, _ = ai.want_from(text)
         return wanted, []
-    items, model = ai.draft(text)
+    items, model = ai.draft(text, None)
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
     return None, make_drafts(db, business, items, source, model, said=text)
 
@@ -37,7 +37,7 @@ def say(
     if ai.said(text) == "request":
         wanted, _ = ai.want_from(text)
         return {"kind": "request", "request": wanted.model_dump()}
-    items, model = ai.draft(text)
+    items, model = ai.draft(text, None)
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
     drafts = make_drafts(db, business, items, "text", model, said=text)
     return {"kind": "listing", "drafts": [listing_out(draft) for draft in drafts]}

@@ -24,6 +24,7 @@ class Settings:
         self.ai_move_order = e.get("AI_MOVE_ORDER", "azure,gemini")
         self.azure_openai_endpoint = e.get("AZURE_OPENAI_ENDPOINT", "")
         self.azure_openai_deployment = e.get("AZURE_OPENAI_DEPLOYMENT", "")
+        self.azure_openai_key = e.get("AZURE_OPENAI_KEY", "")
         self.gemini_api_key = e.get("GEMINI_API_KEY", "")
 
     def modes(self) -> dict[str, str]:
