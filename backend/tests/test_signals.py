@@ -1,4 +1,8 @@
+from sqlalchemy import select
+
 from app import signals
+from app.config import settings
+from app.models import Connection
 
 SNAPSHOT = {
     "items": [
@@ -48,9 +52,86 @@ def test_a_forged_state_does_not_connect(client, signup):
     assert r.headers["location"].endswith("/settings?square=failed")
 
 
+def test_live_square_start_sends_the_owner_to_square(client, signup, monkeypatch):
+    monkeypatch.setattr(settings, "square_mode", "live")
+    monkeypatch.setattr(settings, "square_app_id", "sq0idp-test")
+    url = client.post("/api/connections/square/start", headers=signup().h).json()["url"]
+    assert url.startswith(f"{settings.square_base_url}/oauth2/authorize?client_id=sq0idp-test")
+    assert "ORDERS_READ" in url
+
+
+def test_live_callback_exchanges_the_code_for_a_token(client, db, signup, monkeypatch):
+    aine = signup()
+    start = client.post("/api/connections/square/start", headers=aine.h).json()["url"]
+    monkeypatch.setattr(settings, "square_mode", "live")
+    sent = {}
+
+    def fake_call(path, token=None, body=None):
+        sent.update(path=path, body=body)
+        return {"access_token": "EAAA-live"}
+
+    monkeypatch.setattr(signals, "square_call", fake_call)
+    client.get(start.replace("code=simulated", "code=abc"), follow_redirects=False)
+    assert sent["path"] == "/oauth2/token" and sent["body"]["code"] == "abc"
+    assert db.scalar(select(Connection.access_token)) == "EAAA-live"
+
+
 def test_sync_needs_a_connection(client, signup):
     r = sync(client, signup())
     assert r.status_code == 409 and r.json()["error"]["code"] == "not_connected"
+
+
+def test_live_sync_reads_catalogue_stock_and_sales(client, signup, monkeypatch):
+    aine = signup()
+    connect(client, aine)
+    monkeypatch.setattr(settings, "square_mode", "live")
+    pages = {
+        "/v2/catalog/list?types=ITEM,CATEGORY": {
+            "objects": [
+                {"type": "CATEGORY", "id": "c1", "category_data": {"name": "Bakery"}},
+                {
+                    "type": "ITEM",
+                    "id": "i1",
+                    "item_data": {
+                        "name": "Scones",
+                        "categories": [{"id": "c1"}],
+                        "variations": [{"id": "v1"}],
+                    },
+                },
+                {
+                    "type": "ITEM",
+                    "id": "i2",
+                    "item_data": {"name": "Tote bags", "variations": [{"id": "v2"}]},
+                },
+            ]
+        },
+        "/v2/inventory/counts/batch-retrieve": {
+            "counts": [
+                {"catalog_object_id": "v1", "quantity": "5"},
+                {"catalog_object_id": "v2", "quantity": "9"},
+            ]
+        },
+        "/v2/locations": {"locations": [{"id": "L1"}]},
+        "/v2/orders/search": {
+            "orders": [{"line_items": [{"catalog_object_id": "v1", "quantity": "12"}]}]
+        },
+    }
+    monkeypatch.setattr(signals, "square_call", lambda path, token=None, body=None: pages[path])
+    found = [(s["item"], s["quantity"], s["reason"]) for s in sync(client, aine).json()]
+    assert ("Tote bags", 9, "not_selling") in found
+    assert ("Scones", 5, "not_selling") not in found
+
+
+def test_live_sync_failure_is_reported_plainly(client, signup, monkeypatch):
+    aine = signup()
+    connect(client, aine)
+    monkeypatch.setattr(settings, "square_mode", "live")
+
+    def down(*args, **kwargs):
+        raise signals.httpx.ConnectError("down")
+
+    monkeypatch.setattr(signals, "square_call", down)
+    assert sync(client, aine).json()["error"]["code"] == "square_failed"
 
 
 def test_suggestions_belong_to_their_business(client, signup):
@@ -59,3 +140,23 @@ def test_suggestions_belong_to_their_business(client, signup):
     found = sync(client, aine).json()[0]
     other = signup("Ringsend Upholstery", "Ringsend")
     assert client.post(f"/api/signals/{found['id']}/list", headers=other.h).status_code == 403
+
+
+def test_live_sync_sorts_the_order_search_by_the_closed_at_it_filters_on(
+    client, signup, monkeypatch
+):
+    aine = signup()
+    connect(client, aine)
+    monkeypatch.setattr(settings, "square_mode", "live")
+    sent = []
+
+    def call(path, token=None, body=None):
+        if path == "/v2/orders/search":
+            sent.append(body)
+        return {"/v2/locations": {"locations": [{"id": "L1"}]}}.get(path, {})
+
+    monkeypatch.setattr(signals, "square_call", call)
+    sync(client, aine)
+    [search] = sent
+    assert search["query"]["sort"] == {"sort_field": "CLOSED_AT"}
+    assert "closed_at" in search["query"]["filter"]["date_time_filter"]

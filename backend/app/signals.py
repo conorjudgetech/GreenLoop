@@ -15,8 +15,12 @@ from app.listings import listing_out, make_drafts
 from app.models import Business, Connection, Listing, Signal
 
 router = APIRouter()
+SCOPES = "ITEMS_READ INVENTORY_READ ORDERS_READ MERCHANT_PROFILE_READ"
+SQUARE_VERSION = "2025-01-23"
+CLOSING_HOUR = 17
 SLOW_DAYS = 30
 PERISHABLE = ("bakery", "bread", "pastr", "cake", "food", "sandwich", "dairy", "fresh")
+MAX_PAGES = 20
 
 SIMULATED_SQUARE = {
     "items": [
@@ -41,6 +45,76 @@ def square_rules(snapshot: dict, at_close: bool) -> list[tuple[str, int, str]]:
     return found
 
 
+def square_call(path: str, token: str | None = None, body: dict | None = None) -> dict:
+    # See also: https://developer.squareup.com/docs/build-basics/versioning-overview
+    headers = {"Square-Version": SQUARE_VERSION}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    method = "GET" if body is None else "POST"
+    url = f"{settings.square_base_url}{path}"
+    response = httpx.request(method, url, json=body, headers=headers, timeout=20)
+    response.raise_for_status()
+    return response.json()
+
+
+def live_square(token: str) -> dict:
+    objects, cursor = [], ""
+    for _ in range(MAX_PAGES):
+        path = "/v2/catalog/list?types=ITEM,CATEGORY" + (f"&cursor={cursor}" if cursor else "")
+        page = square_call(path, token)
+        objects += page.get("objects", [])
+        if not (cursor := page.get("cursor", "")):
+            break
+    categories = {o["id"]: o["category_data"]["name"] for o in objects if o["type"] == "CATEGORY"}
+    variations = {}
+    for item in (o for o in objects if o["type"] == "ITEM"):
+        data = item["item_data"]
+        ids = [c["id"] for c in data.get("categories", [])] + [data.get("category_id")]
+        category = next((categories[i] for i in ids if i in categories), "")
+        for variation in data.get("variations", []):
+            variations[variation["id"]] = (data["name"], category)
+    stock: dict[str, float] = {}
+    request: dict = {"states": ["IN_STOCK"], "limit": 1000}
+    for _ in range(MAX_PAGES):
+        page = square_call("/v2/inventory/counts/batch-retrieve", token, request)
+        for count in page.get("counts", []):
+            if count.get("catalog_object_id") in variations:
+                name = variations[count["catalog_object_id"]][0]
+                stock[name] = stock.get(name, 0) + float(count.get("quantity", 0))
+        if not page.get("cursor"):
+            break
+        request["cursor"] = page["cursor"]
+    locations = [loc["id"] for loc in square_call("/v2/locations", token).get("locations", [])]
+    now = utcnow()
+    closed_at = {
+        "start_at": (now - timedelta(days=SLOW_DAYS)).isoformat(),
+        "end_at": now.isoformat(),
+    }
+    # Source: https://developer.squareup.com/docs/orders-api/manage-orders/search-orders
+    query = {
+        "filter": {
+            "state_filter": {"states": ["COMPLETED"]},
+            "date_time_filter": {"closed_at": closed_at},
+        },
+        "sort": {"sort_field": "CLOSED_AT"},
+    }
+    sold: dict[str, float] = {}
+    request = {"location_ids": locations[:10], "query": query, "limit": 500}
+    for _ in range(MAX_PAGES if locations else 0):
+        page = square_call("/v2/orders/search", token, request)
+        for order in page.get("orders", []):
+            for line in order.get("line_items", []):
+                if line.get("catalog_object_id") in variations:
+                    name = variations[line["catalog_object_id"]][0]
+                    sold[name] = sold.get(name, 0) + float(line.get("quantity", 0))
+        if not page.get("cursor"):
+            break
+        request["cursor"] = page["cursor"]
+    by_name = {name: category for name, category in variations.values()}
+    items = [{"name": n, "category": by_name[n], "quantity": int(q)} for n, q in stock.items()]
+    return {"items": items, "sold": sold}
+
+
 def square_connection(db: Session, business: Business) -> Connection | None:
     query = select(Connection).where(
         Connection.business_id == business.id, Connection.provider == "square"
@@ -54,22 +128,29 @@ def connections(business: Business = Depends(current_business), db: Session = De
     return [as_dict(c, exclude=("access_token",)) for c in found]
 
 
-@router.post("/connections/square/start")
 # Source: https://developer.squareup.com/docs/oauth-api/overview#code-flow
+@router.post("/connections/square/start")
 def start_square(business: Business = Depends(current_business)):
     state = auth.make_token(business.id, "square", timedelta(minutes=10))
     if settings.square_mode != "live":
         return {"url": f"/api/connections/square/callback?code=simulated&state={state}"}
-    query = urlencode({"client_id": settings.square_app_id, "session": "false",
+    query = urlencode({"client_id": settings.square_app_id, "scope": SCOPES, "session": "false",
                        "state": state})
     return {"url": f"{settings.square_base_url}/oauth2/authorize?{query}"}
 
 
 @router.get("/connections/square/callback")
-def square_callback(state: str = "", db: Session = Depends(get_db)):
+def square_callback(code: str = "", state: str = "", db: Session = Depends(get_db)):
     try:
         business = get_or_404(db, Business, auth.read_token(state, "square"))
-        token = "simulated-square-token"
+        if settings.square_mode == "live":
+            grant = square_call("/oauth2/token", body={
+                "client_id": settings.square_app_id, "client_secret": settings.square_app_secret,
+                "code": code, "grant_type": "authorization_code",
+            })
+            token = grant["access_token"]
+        else:
+            token = "simulated-square-token"
     except (ApiError, httpx.HTTPError, KeyError):
         return RedirectResponse(f"{settings.public_url}/settings?square=failed", 303)
     connection = square_connection(db, business) or Connection(
@@ -94,7 +175,14 @@ def is_new(db: Session, business: Business, item: str, reason: str) -> bool:
 def sync_square(business: Business = Depends(current_business), db: Session = Depends(get_db)):
     connection = square_connection(db, business)
     require(connection is not None, 409, "not_connected", "Connect Square first.")
-    snapshot, at_close = SIMULATED_SQUARE, True
+    if settings.square_mode == "live":
+        try:
+            snapshot = live_square(connection.access_token)
+        except (httpx.HTTPError, KeyError) as exc:
+            raise ApiError(409, "square_failed", "Square did not answer. Try again soon.") from exc
+        at_close = utcnow().astimezone(ai.DUBLIN).hour >= CLOSING_HOUR
+    else:
+        snapshot, at_close = SIMULATED_SQUARE, True
     created = []
     for item, quantity, reason in square_rules(snapshot, at_close):
         if is_new(db, business, item, reason):
