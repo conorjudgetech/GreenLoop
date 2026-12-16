@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 
 from app.db import utcnow
-from app.models import Category
+from app.models import Category, Condition
 
 PROMPT_VERSION = "lean-1"
 SIMULATED = "simulated"
@@ -22,6 +22,7 @@ class Item(BaseModel):
     quantity: int = Field(ge=1, le=100_000)
     unit: str = Field("pieces", min_length=1, max_length=20)
     weight_kg: float = Field(ge=0, le=100_000)
+    condition: Condition = "Good"
 
 
 class Fit(BaseModel):
@@ -235,6 +236,24 @@ def known(text: str):
     return None
 
 
+CONDITION_WORDS = (
+    (
+        "Imperfect",
+        ("seconds", "imperfect", "knots", "uneven", "chipped", "dented", "broken", "scratched"),
+    ),
+    ("By-product", ("spent", "grounds", "offcut", "chaff", "sawdust", "by-product", "trimmings")),
+    ("New", ("unused", "unopened", "sealed", "brand new")),
+)
+
+
+def condition_of(text: str) -> str:
+    lowered = text.lower()
+    for condition, words in CONDITION_WORDS:
+        if any(word in lowered for word in words):
+            return condition
+    return "Good"
+
+
 def parse_item(chunk: str) -> Item | None:
     match = ITEM_PATTERN.match(chunk.strip().lower())
     if not match:
@@ -255,6 +274,7 @@ def parse_item(chunk: str) -> Item | None:
             quantity=max(quantity, 1),
             unit=unit,
             weight_kg=0.5 * max(quantity, 1),
+            condition=condition_of(chunk),
         )
     _, title, category, kg_each, _, _, description = entry
     weight = quantity if unit in ("kg", "litres") else round(kg_each * quantity, 2)
@@ -265,6 +285,7 @@ def parse_item(chunk: str) -> Item | None:
         quantity=max(quantity, 1),
         unit=unit,
         weight_kg=weight,
+        condition=condition_of(f"{chunk} {description}"),
     )
 
 

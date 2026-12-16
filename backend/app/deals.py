@@ -78,6 +78,7 @@ LISTING_KEYS = (
     "unit",
     "photo_url",
     "description",
+    "condition",
     "category",
     "quantity",
     "price_cents",

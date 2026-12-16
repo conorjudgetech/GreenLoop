@@ -12,6 +12,7 @@ from app.models import (
     AREAS,
     Business,
     Category,
+    Condition,
     Deal,
     Listing,
     Photo,
@@ -94,6 +95,7 @@ def make_drafts(
             photo_url=photo_url,
             source=source,
             ai_model=model,
+            condition=item.condition,
             prompt_version=ai.PROMPT_VERSION,
         )
         if 0 < (low + high) / 2 < 100 and listing.quantity > 1:
@@ -170,6 +172,7 @@ class ListingChange(BaseModel):
     category: Category | None = None
     quantity: int | None = Field(None, ge=1, le=100_000)
     unit: str | None = Field(None, min_length=1, max_length=20)
+    condition: Condition | None = None
     price_cents: int | None = Field(None, ge=0, le=10_000_000)
 
 

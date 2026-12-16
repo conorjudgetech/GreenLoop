@@ -45,6 +45,8 @@ CATEGORIES = (
 OPEN_DEAL = ("agreed", "approved", "paid")
 Area = Literal[*AREAS]
 Category = Literal[*CATEGORIES]
+CONDITIONS = ("New", "Good", "Imperfect", "By-product")
+Condition = Literal[*CONDITIONS]
 
 
 # Source: https://en.wikipedia.org/wiki/Haversine_formula
@@ -104,6 +106,7 @@ class Listing(Base):
     category: Mapped[str] = mapped_column(String(40))
     quantity: Mapped[int] = mapped_column(Integer)
     unit: Mapped[str] = mapped_column(String(20), default="pieces")
+    condition: Mapped[str] = mapped_column(String(20), default="Good")
     weight_kg: Mapped[float] = mapped_column(Float, default=0)
     price_cents: Mapped[int] = mapped_column(Integer, default=0)
     suggested_low_cents: Mapped[int] = mapped_column(Integer, default=0)
