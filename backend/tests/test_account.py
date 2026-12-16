@@ -76,6 +76,34 @@ def test_patch_me_changes_profile_fields(client, signup):
     assert (me["name"], me["area"], me["phone"]) == ("Áine's", "Smithfield", "01 555 0100")
 
 
+def test_register_keeps_the_persons_name_and_whether_the_business_sells_food(client):
+    body = {
+        "email": "aine@cafe.example",
+        "password": PASSWORD,
+        "name": "Áine's Café",
+        "kind": "business",
+        "area": "Stoneybatter",
+        "person_name": " Áine ",
+        "sells_food": True,
+    }
+    me = client.post("/api/auth/register", json=body).json()["business"]
+    assert (me["person_name"], me["sells_food"]) == ("Áine", True)
+    person = {
+        **body,
+        "email": "john@home.example",
+        "kind": "individual",
+        "address": "Manor Street, Stoneybatter",
+    }
+    assert client.post("/api/auth/register", json=person).json()["business"]["sells_food"] is False
+
+
+def test_patch_me_changes_the_persons_name_and_food(client, signup):
+    aine = signup()
+    body = {"person_name": "Áine", "sells_food": True}
+    me = client.patch("/api/me", json=body, headers=aine.h).json()
+    assert (me["person_name"], me["sells_food"]) == ("Áine", True)
+
+
 def test_patch_me_refuses_an_unknown_area(client, signup):
     aine = signup()
     assert client.patch("/api/me", json={"area": "Galway"}, headers=aine.h).status_code == 422

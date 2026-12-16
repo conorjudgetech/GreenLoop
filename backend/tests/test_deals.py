@@ -1,8 +1,9 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
 from app import deals
+from app.ai import DUBLIN
 from app.db import utcnow
 from app.models import Deal, Listing, Want
 
@@ -225,6 +226,22 @@ def test_a_held_deal_with_no_collection_time_counts_from_when_it_was_made(client
     assert detail(client, aine, deal_id)["status"] == "cancelled"
 
 
+def test_an_approved_deal_that_is_never_paid_expires_and_frees_the_listing(
+    client, db, signup, listing
+):
+    aine, upholstery = signup(auto_approve_sales=True), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    made = client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=upholstery.h).json()
+    deal = db.get(Deal, made["id"])
+    assert deal.status == "approved" and deal.price_cents > 0 and deal.payment_ref is None
+    deal.created_at = utcnow() - timedelta(hours=49)
+    db.commit()
+    body = detail(client, aine, deal.id)
+    assert body["status"] == "expired"
+    assert body["events"][-1]["text"] == "Expired: not paid within 48 hours."
+    assert client.get(f"/api/listings/{item['id']}", headers=aine.h).json()["status"] == "live"
+
+
 def test_a_free_deal_not_collected_48_hours_after_collection_is_cancelled(
     client, db, signup, listing
 ):
@@ -256,6 +273,25 @@ def test_reserving_takes_the_listing_at_its_price(client, signup, listing):
     assert (deal["mode"], deal["status"], deal["price_cents"]) == ("manual", "agreed", 600)
     assert deal["buyer_approved_at"] and deal["next"] == "wait"
     assert detail(client, aine, deal["id"])["next"] == "approve"
+
+
+def test_reserving_books_the_buyers_next_collection(client, signup, listing):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    client.patch("/api/me", json={"collect_days": "1", "collect_at": "10:30"}, headers=upholstery.h)
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    url = f"/api/listings/{item['id']}/reserve"
+    deal = client.post(url, json={"quantity": 2}, headers=upholstery.h).json()
+    pickup = datetime.fromisoformat(deal["pickup_at"]).astimezone(DUBLIN)
+    assert (pickup.weekday(), f"{pickup:%H:%M}") == (1, "10:30")
+
+
+def test_a_seller_rule_approves_a_reservation_at_the_listed_price(client, signup, listing):
+    aine, upholstery = signup(auto_approve_sales=True), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    url = f"/api/listings/{item['id']}/reserve"
+    deal = client.post(url, json={"quantity": 4}, headers=upholstery.h).json()
+    assert deal["status"] == "approved" and deal["seller_approved_at"]
+    assert detail(client, upholstery, deal["id"])["next"] == "pay"
 
 
 def test_reserving_everything_marks_the_listing_agreed(client, signup, listing):

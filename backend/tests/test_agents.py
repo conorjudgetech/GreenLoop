@@ -368,6 +368,20 @@ def test_a_fixed_price_is_offered_in_full_and_never_blocked(client, db, signup, 
     assert [event.kind for event in events_of(db, deal["id"])][-2:] == ["offer", "accepted"]
 
 
+def test_rules_start_with_the_defaults(client, signup):
+    rules = client.get("/api/rules", headers=signup().h).json()
+    assert rules == {
+        "floor_percent": 90,
+        "monthly_budget_cents": 0,
+        "max_distance_km": 5,
+        "auto_approve_donations": False,
+        "auto_approve_free": False,
+        "auto_approve_sales": False,
+        "auto_list_signals": False,
+        "bin_full_kg": 20,
+    }
+
+
 def test_rules_can_be_changed_within_limits(client, signup):
     aine = signup()
     rules = client.get("/api/rules", headers=aine.h).json()

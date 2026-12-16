@@ -111,6 +111,8 @@ class Business(Base):
     closes_at: Mapped[str | None] = mapped_column(String(5))
     collect_days: Mapped[str] = mapped_column(String(20), default="3")
     collect_at: Mapped[str] = mapped_column(String(5), default="16:00")
+    person_name: Mapped[str] = mapped_column(String(60), default="")
+    sells_food: Mapped[bool] = mapped_column(Boolean, default=False)
     address: Mapped[str | None] = mapped_column(String(200))
     stripe_account_id: Mapped[str | None] = mapped_column(String(80))
     payouts_ready: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -154,6 +156,7 @@ class Rules(Base):
     max_distance_km: Mapped[int] = mapped_column(Integer, default=5)
     auto_approve_donations: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_approve_free: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_approve_sales: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_list_signals: Mapped[bool] = mapped_column(Boolean, default=False)
     bin_full_kg: Mapped[float] = mapped_column(Float, default=20)
 

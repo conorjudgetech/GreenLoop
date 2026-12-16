@@ -9,7 +9,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
 from app import bags, passkeys, payments, steps
-from app.ai import euro
+from app.ai import euro, next_pickup
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
 from app.models import (
@@ -248,6 +248,7 @@ def reserve(
         quantity=quantity,
         price_cents=listing.price_cents * quantity,
         weight_kg=round(listing.weight_kg * quantity / listing.quantity, 2),
+        pickup_at=next_pickup(days=business.collect_days, at=business.collect_at),
     )
     db.add(deal)
     db.flush()
@@ -277,8 +278,12 @@ def get_deal(
 
 
 def rule_for(deal: Deal, owner: Business) -> str | None:
-    if deal.price_cents:
+    if owner.id == deal.seller_id and deal.listing.source == "assistant":
         return None
+    if deal.price_cents:
+        asked = deal.listing.price_cents * deal.quantity
+        at_price = owner.id == deal.seller_id and deal.price_cents >= asked
+        return "sales at the listed price" if at_price and owner.rules.auto_approve_sales else None
     if owner.rules.auto_approve_free:
         return "free items"
     donation = owner.id == deal.seller_id and deal.buyer.kind == "charity"

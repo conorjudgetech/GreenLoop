@@ -335,6 +335,24 @@ def test_reserving_at_a_price_waits_for_the_passkey_of_a_buyer_who_has_one(clien
     assert seen["buyer_approved_at"] and seen["next"] == "wait"
 
 
+def test_a_sellers_rule_holds_nothing_until_the_buyer_approves_with_the_passkey(
+    client, db, signup, listing
+):
+    aine = signup(auto_approve_sales=True)
+    kitchen = signup("Smithfield Community Kitchen", "Smithfield")
+    device = add_passkey(client, kitchen)
+    client.post("/api/card/start", headers=kitchen.h)
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    made = reserve(client, kitchen, item["id"]).json()
+    deal = db.get(Deal, made["id"])
+    assert deal.seller_approved_at and deal.buyer_approved_at is None
+    assert (deal.status, deal.payment_ref) == ("agreed", None)
+    options = ask(client, kitchen, deal.id).json()["options"]
+    assert approve(client, kitchen, deal.id, device.get(options)).status_code == 200
+    db.refresh(deal)
+    assert deal.status == "paid" and deal.payment_ref
+
+
 def test_when_passkeys_are_required_nothing_with_a_price_is_reserved_without_one(
     client, db, signup, listing, monkeypatch
 ):

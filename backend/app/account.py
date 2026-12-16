@@ -42,6 +42,8 @@ def business_out(business: Business) -> dict:
         "closes_at",
         "collect_days",
         "collect_at",
+        "person_name",
+        "sells_food",
     )
     return {key: getattr(business, key) for key in keys}
 
@@ -54,6 +56,8 @@ class Register(BaseModel):
     kind: Literal["business", "charity", "individual"] = "business"
     area: Area | None = None
     address: str | None = Field(None, min_length=3, max_length=200)
+    person_name: str = Field("", max_length=60)
+    sells_food: bool = False
 
     @field_validator("password")
     @classmethod
@@ -76,6 +80,8 @@ class ProfileChange(BaseModel):
     collect_at: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     phone: str | None = Field(None, max_length=40)
     closes_at: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    person_name: str | None = Field(None, max_length=60)
+    sells_food: bool | None = None
 
 
 def placed(text: str) -> dict:
@@ -106,6 +112,8 @@ def register(body: Register, db: Session = Depends(get_db)):
         password_hash=auth.hash_password(body.password),
         name=body.name.strip(),
         kind=body.kind,
+        person_name=body.person_name.strip(),
+        sells_food=body.sells_food and body.kind != "individual",
         **where,
     )
     business.rules = Rules()
@@ -198,6 +206,7 @@ def delete_me(business: Business = Depends(current_business), db: Session = Depe
         for row in db.scalars(select(model).where(model.business_id == business.id)):
             db.delete(row)
     business.name = "Deleted business"
+    business.person_name = ""
     business.email = f"deleted-{business.id}@deleted.invalid"
     business.password_hash = "!"
     business.phone = None

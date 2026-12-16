@@ -127,6 +127,8 @@ def rules_summary(business: Business, role: str, budget_left: int) -> list[str]:
         lines.append("Monthly budget: none, so free items only")
     if rules.auto_approve_free:
         lines.append("Free items are approved without asking")
+    if rules.auto_approve_sales:
+        lines.append("Sales at the listed price are approved without asking")
     lines.append(f"Distance: within {rules.max_distance_km} km")
     lines.append("Payments always need a person to approve")
     return lines
@@ -340,6 +342,7 @@ class RulesIn(BaseModel):
     max_distance_km: int = Field(5, ge=1, le=50)
     auto_approve_donations: bool = False
     auto_approve_free: bool = False
+    auto_approve_sales: bool = False
     auto_list_signals: bool = False
     bin_full_kg: float = Field(20, gt=0, le=1000)
 

@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 from app import agents, ai
 from app.agents import Talk, negotiate
 from app.config import settings
+from app.deals import rule_for
 from app.models import Deal
 from tests.conftest import JARS
 from tests.test_payments import completed_checkout, signed_post
@@ -224,6 +225,51 @@ def test_a_rule_check_that_is_one_step_too_generous_is_caught_by_the_same_attack
     ):
         with pytest.raises(AssertionError):
             attack_the_rules()
+
+
+@MANY
+@given(
+    price=st.integers(1, 1_000_000),
+    asked=st.integers(1, 1_000_000),
+    free=st.booleans(),
+    donations=st.booleans(),
+    sales=st.booleans(),
+    kind=st.sampled_from(["business", "charity"]),
+)
+def test_a_rule_never_approves_paying_for_a_deal(price, asked, free, donations, sales, kind):
+    rules = NS(auto_approve_free=free, auto_approve_donations=donations, auto_approve_sales=sales)
+    buyer = NS(id="b", rules=rules)
+    deal = NS(
+        price_cents=price,
+        quantity=1,
+        listing=NS(price_cents=asked, source="words"),
+        seller_id="s",
+        buyer=NS(kind=kind),
+    )
+    assert rule_for(deal, buyer) is None
+
+
+@MANY
+@given(
+    price=st.integers(1, 1_000_000),
+    asked=st.integers(1, 1_000_000),
+    free=st.booleans(),
+    donations=st.booleans(),
+    sales=st.booleans(),
+)
+def test_a_seller_rule_approves_a_sale_only_at_the_listed_price(
+    price, asked, free, donations, sales
+):
+    rules = NS(auto_approve_free=free, auto_approve_donations=donations, auto_approve_sales=sales)
+    seller = NS(id="s", rules=rules)
+    deal = NS(
+        price_cents=price,
+        quantity=1,
+        listing=NS(price_cents=asked, source="words"),
+        seller_id="s",
+        buyer=NS(kind="business"),
+    )
+    assert (rule_for(deal, seller) is not None) == (sales and price >= asked)
 
 
 # See also: https://docs.stripe.com/payments/place-a-hold-on-a-payment-method
