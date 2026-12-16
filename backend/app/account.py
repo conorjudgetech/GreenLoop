@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app import auth
+from app import auth, steps
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, utcnow
 from app.deals import cancel_deal
@@ -123,14 +123,17 @@ def export(business: Business = Depends(current_business), db: Session = Depends
         return list(db.scalars(select(model).where(*where)))
 
     deals = rows(Deal, or_(Deal.seller_id == business.id, Deal.buyer_id == business.id))
-    deal_ids = [deal.id for deal in deals]
+    by_id = {deal.id: deal for deal in deals}
     return {
         "business": as_dict(business, exclude=("password_hash",)),
         "rules": as_dict(business.rules),
         "listings": [as_dict(x) for x in rows(Listing, Listing.seller_id == business.id)],
         "wants": [as_dict(x) for x in rows(Want, Want.business_id == business.id)],
         "deals": [as_dict(x, exclude=("pass_code",)) for x in deals],
-        "deal_events": [as_dict(x) for x in rows(DealEvent, DealEvent.deal_id.in_(deal_ids))],
+        "deal_events": [
+            steps.event_out(x, by_id[x.deal_id], business)
+            for x in rows(DealEvent, DealEvent.deal_id.in_(by_id))
+        ],
         "signals": [as_dict(x) for x in rows(Signal, Signal.business_id == business.id)],
         "connections": [
             as_dict(x, exclude=("access_token",))

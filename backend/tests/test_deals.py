@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
+from app import deals
 from app.db import utcnow
 from app.models import Deal, Listing, Want
 
@@ -21,6 +22,21 @@ def approve_both(client, aine, candles, deal_id):
 
 def pass_code(client, candles, deal_id):
     return client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).json()["code"]
+
+
+def test_an_amount_reads_as_a_person_would_say_it():
+    def said(quantity, unit, title, listed=None):
+        return deals.amount(quantity, Listing(unit=unit, title=title, quantity=listed or quantity))
+
+    assert said(8, "pieces", "Serving boards") == "8 serving boards"
+    assert said(1, "pieces", "Broken pallets") == "broken pallets"
+    assert said(1, "pieces", "Serving boards", listed=8) == "1 serving boards"
+    assert said(1, "pieces", "Oak table") == "1 oak table"
+    assert said(2, "kg", "Spent coffee grounds") == "2 kg spent coffee grounds"
+    assert said(3, "bags", "Sawdust") == "3 bags of sawdust"
+    assert said(1, "lot", "Glass jars") == "glass jars (one lot)"
+    assert said(3, "pieces", "A4 paper pads") == "3 A4 paper pads"
+    assert said(2, "boxes", "USB cables") == "2 boxes of USB cables"
 
 
 def test_each_party_sees_the_deal_in_its_own_role_with_the_other_party(client, agreed):

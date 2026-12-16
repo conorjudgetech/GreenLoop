@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
-from app import bags, passkeys, payments
+from app import bags, passkeys, payments, steps
 from app.ai import euro
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -20,6 +20,7 @@ from app.models import (
     Want,
     apart_km,
     handovers,
+    origin_of,
 )
 
 router = APIRouter()
@@ -31,12 +32,10 @@ wrong_scans: dict[str, int] = {}
 
 
 def amount(quantity: int, listing: Listing) -> str:
-    title = listing.title[0].lower() + listing.title[1:]
-    if listing.unit == "pieces":
-        return f"{quantity} {title}"
     if listing.unit == "lot":
+        title = steps.lowered(listing.title)
         return f"{title} (one lot)" if quantity == 1 else f"{quantity} lots of {title}"
-    return f"{quantity} {listing.unit} {title}"
+    return steps.measured(quantity, listing)
 
 
 def for_price(cents: int) -> str:
@@ -91,10 +90,16 @@ def deal_out(deal: Deal, business: Business) -> dict:
     step = next_step(deal, business)
     listing = deal.listing
     db = object_session(deal)
+    needs_you = step in ("approve", "pay")
+    origin = steps.origin_words(listing, is_seller)
     return {
         **as_dict(deal, exclude=("pass_code",)),
+        **steps.steps(db, deal, business, needs_you, origin),
         "role": "seller" if is_seller else "buyer",
-        "listing": {key: getattr(listing, key) for key in LISTING_KEYS},
+        "listing": {
+            **{key: getattr(listing, key) for key in LISTING_KEYS},
+            "origin": origin_of(listing),
+        },
         "other": {
             "id": other.id,
             "name": other.name,
@@ -103,7 +108,7 @@ def deal_out(deal: Deal, business: Business) -> dict:
             "handovers": handovers(db, other),
             "partner": handovers(db, other, business) > 0,
         },
-        "needs_you": step in ("approve", "pay"),
+        "needs_you": needs_you,
         "next": step,
     }
 
@@ -119,11 +124,6 @@ def add_event(db: Session, deal: Deal, actor: str, kind: str, text: str, **data)
     )
     db.add(event)
     return event
-
-
-def events_out(db: Session, deal: Deal) -> list[dict]:
-    query = select(DealEvent).where(DealEvent.deal_id == deal.id).order_by(DealEvent.at)
-    return [as_dict(event) for event in db.scalars(query)]
 
 
 def reopen(listing: Listing) -> None:
@@ -269,7 +269,7 @@ def get_deal(
 ):
     expire_old(db)
     deal = party_deal(db, deal_id, business)
-    return {**deal_out(deal, business), "events": events_out(db, deal)}
+    return {**deal_out(deal, business), "events": steps.events_for(db, deal, business)}
 
 
 def rule_for(deal: Deal, owner: Business) -> str | None:
