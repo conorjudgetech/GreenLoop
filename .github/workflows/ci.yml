@@ -1,4 +1,4 @@
-name: CI
+name: ci
 
 on:
   push:
@@ -12,15 +12,13 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: backend/requirements*.txt
-      - run: pip install -r requirements-dev.txt
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: pytest
+      # Source: https://docs.astral.sh/uv/guides/integration/github/#installation
+      - uses: astral-sh/setup-uv@v5
+      # Source: https://docs.astral.sh/uv/guides/integration/github/#using-uv-pip
+      - run: uv venv --python 3.12 && uv pip install -r requirements-dev.txt
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/ruff format --check .
+      - run: .venv/bin/pytest
 
   frontend:
     runs-on: ubuntu-latest

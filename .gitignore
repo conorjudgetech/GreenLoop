@@ -1,10 +1,14 @@
-.venv/
 __pycache__/
+*.pyc
+.venv/
 .pytest_cache/
 .ruff_cache/
 *.db
+*.sqlite3
+.env
+backend/uploads/
 node_modules/
 dist/
+coverage/
+.DS_Store
 test-results/
-playwright-report/
-backend/uploads/
