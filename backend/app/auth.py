@@ -57,6 +57,14 @@ def current_business(
     return business
 
 
+def optional_business(
+    authorization: str | None = Header(None), db: Session = Depends(get_db)
+) -> Business | None:
+    if not authorization:
+        return None
+    return current_business(authorization, db)
+
+
 # Source: https://docs.python.org/3/library/hmac.html#hmac.compare_digest
 def same_key(given: str, known: str) -> bool:
     return bool(known) and hmac.compare_digest(given.encode(), known.encode())

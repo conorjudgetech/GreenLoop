@@ -102,3 +102,65 @@ def test_export_never_includes_the_pass_code(client, agreed):
     client.post(f"/api/deals/{deal_id}/approve", headers=candles.h)
     [deal] = client.get("/api/me/export", headers=aine.h).json()["deals"]
     assert deal["status"] == "paid" and "pass_code" not in deal
+
+
+def individual(client, address="Manor Street, Dublin 7"):
+    body = {
+        "email": "john.byrne@example.ie",
+        "password": "harbour-lantern-demo-42",
+        "name": "John Byrne",
+        "kind": "individual",
+        "address": address,
+    }
+    return client.post("/api/auth/register", json=body)
+
+
+def test_an_individual_registers_with_an_address_and_the_area_is_found_from_it(client):
+    r = individual(client)
+    assert r.status_code == 201, r.text
+    me = r.json()["business"]
+    assert (me["kind"], me["area"], me["address"]) == (
+        "individual",
+        "Stoneybatter",
+        "Manor Street, Dublin 7",
+    )
+
+
+def test_an_address_outside_the_areas_is_turned_away(client):
+    r = individual(client, "Main Street, Galway")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "unknown_address"
+
+
+def test_an_area_named_in_the_address_wins_over_the_district(client):
+    assert individual(client, "Ringsend Road, Dublin 4").json()["business"]["area"] == "Ringsend"
+
+
+def test_a_signed_in_individual_sees_their_bag_orders_with_the_pass_today(client, signup):
+    from datetime import timedelta
+
+    from app.db import utcnow
+
+    cafe = signup()
+    start = utcnow() + timedelta(minutes=5)
+    bag = client.post(
+        "/api/bags",
+        json={
+            "title": "Bread",
+            "price_cents": 200,
+            "worth_cents": 600,
+            "quantity": 4,
+            "collect_from": start.isoformat(),
+            "collect_to": (start + timedelta(hours=1)).isoformat(),
+        },
+        headers=cafe.h,
+    ).json()
+    john = {"Authorization": f"Bearer {individual(client).json()['token']}"}
+    r = client.post(
+        f"/api/public/bags/{bag['id']}/orders",
+        json={"email": "john.byrne@example.ie"},
+        headers=john,
+    )
+    assert r.status_code == 201
+    [mine] = client.get("/api/today", headers=john).json()["orders"]
+    assert (mine["pass"]["to"], mine["pass"]["from"]) == ("John Byrne", "Áine's Café")
+    assert client.get("/api/today", headers=cafe.h).json()["orders"] == []

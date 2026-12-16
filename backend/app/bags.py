@@ -8,7 +8,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import payments, steps
-from app.auth import current_business
+from app.auth import current_business, optional_business
 from app.config import settings
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
 from app.models import Bag, BagOrder, Business
@@ -92,6 +92,8 @@ def bag_pass(order: BagOrder) -> dict:
         "scan_url": f"/scan/bags/{bag.id}?code={order.code}",
         "number": steps.pass_number(order.code, order.id),
         "item": bag.title,
+        "from": bag.business.name,
+        "to": order.business.name if order.business else order.email,
         "collect_to": bag.collect_to.isoformat(),
         "price_cents": bag.price_cents,
     }
@@ -280,13 +282,26 @@ def collect(
     return order_for_business(order)
 
 
+@router.get("/public/bags")
+def open_bags(db: Session = Depends(get_db), viewer: Business | None = Depends(optional_business)):
+    query = (
+        select(Bag)
+        .join(Bag.business)
+        .where(Bag.status == "open", Bag.collect_to > utcnow(), Business.deleted_at.is_(None))
+    )
+    bags = db.scalars(query.order_by(Bag.collect_from))
+    return [public_bag(db, bag, viewer) for bag in bags]
+
+
 @router.get("/public/bags/{bag_id}")
 def read_bag(
     bag_id: str,
     db: Session = Depends(get_db),
+    viewer: Business | None = Depends(optional_business),
 ):
     bag = get_or_404(db, Bag, bag_id, "That bag")
     require(bag.business.deleted_at is None, 404, "not_found", "That bag was not found.")
+    return public_bag(db, bag, viewer)
 
 
 class PlaceOrder(BaseModel):
@@ -294,10 +309,16 @@ class PlaceOrder(BaseModel):
 
 
 @router.post("/public/bags/{bag_id}/orders", status_code=201)
-def place_order(bag_id: str, body: PlaceOrder, db: Session = Depends(get_db)):
+def place_order(
+    bag_id: str,
+    body: PlaceOrder,
+    db: Session = Depends(get_db),
+    person: Business | None = Depends(optional_business),
+):
     lock_bag(db, bag_id)
     bag = get_or_404(db, Bag, bag_id, "That bag")
     require(is_open(bag), 409, "closed", "This bag is closed.")
+    require(person is None or person.id != bag.business_id, 409, "own_bag", "This bag is yours.")
     drop_stale(db, bag)
     email = body.email.lower()
     same = select(BagOrder.id).where(
@@ -306,7 +327,11 @@ def place_order(bag_id: str, body: PlaceOrder, db: Session = Depends(get_db)):
     require(db.scalar(same) is None, 409, "already_ordered", "That email has an order here.")
     require(taken(db, bag) < bag.quantity, 409, "sold_out", "Sold out.")
     order = BagOrder(
-        bag_id=bag.id, email=email, code=new_code(db, bag), token=secrets.token_urlsafe(24)
+        bag_id=bag.id,
+        email=email,
+        code=new_code(db, bag),
+        token=secrets.token_urlsafe(24),
+        business_id=person.id if person and person.kind == "individual" else None,
     )
     db.add(order)
     if not payments.live():

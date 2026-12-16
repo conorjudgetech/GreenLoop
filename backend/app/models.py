@@ -1,4 +1,5 @@
 import math
+import re
 from datetime import datetime
 from typing import Literal
 
@@ -50,6 +51,30 @@ CONDITIONS = ("New", "Good", "Imperfect", "By-product")
 Condition = Literal[*CONDITIONS]
 
 
+DISTRICTS = {
+    "dublin 1": "Smithfield",
+    "dublin 2": "Temple Bar",
+    "dublin 4": "Ringsend",
+    "dublin 6": "Rathmines",
+    "dublin 7": "Stoneybatter",
+    "dublin 8": "The Liberties",
+    "dublin 9": "Drumcondra",
+}
+
+
+def area_of(address: str) -> str | None:
+    lowered = address.lower()
+    for area in AREAS:
+        if area.lower() in lowered:
+            return area
+    for district, area in DISTRICTS.items():
+        if re.search(rf"\b{district}\b", lowered) or re.search(
+            rf"\bd{district.split()[1]}\b", lowered
+        ):
+            return area
+    return None
+
+
 # Source: https://en.wikipedia.org/wiki/Haversine_formula
 def km_between(a: tuple[float, float], b: tuple[float, float]) -> float:
     (lat1, lon1), (lat2, lon2) = a, b
@@ -82,6 +107,7 @@ class Business(Base):
     area: Mapped[str] = mapped_column(String(40))
     phone: Mapped[str | None] = mapped_column(String(40))
     closes_at: Mapped[str | None] = mapped_column(String(5))
+    address: Mapped[str | None] = mapped_column(String(200))
     stripe_account_id: Mapped[str | None] = mapped_column(String(80))
     payouts_ready: Mapped[bool] = mapped_column(Boolean, default=False)
     stripe_customer_id: Mapped[str | None] = mapped_column(String(80))
@@ -275,6 +301,7 @@ class BagOrder(Base):
     __table_args__ = (UniqueConstraint("bag_id", "code"),)
     id: Mapped[str] = id_column()
     bag_id: Mapped[str] = fk("bags.id")
+    business_id: Mapped[str | None] = fk("businesses.id", nullable=True)
     email: Mapped[str] = mapped_column(String(255))
     code: Mapped[str] = mapped_column(String(4))
     status: Mapped[str] = mapped_column(String(20), default="reserved")
@@ -284,6 +311,7 @@ class BagOrder(Base):
     paid_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     collected_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     bag: Mapped[Bag] = relationship(lazy="joined")
+    business: Mapped[Business | None] = relationship(lazy="joined")
 
 
 def handovers(db: Session, business: Business, other: Business | None = None) -> int:

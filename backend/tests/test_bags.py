@@ -9,7 +9,8 @@ from sqlalchemy import select
 from app import bags
 from app.config import settings
 from app.db import utcnow
-from app.models import BagOrder
+from app.models import Bag, BagOrder
+from tests.conftest import JPEG
 from tests.test_payments import SECRET, signed_post
 
 
@@ -107,6 +108,26 @@ def test_a_bag_needs_what_is_in_it(client, signup):
     assert client.post("/api/bags", json=body, headers=signup("Dara's Deli").h).status_code == 422
 
 
+def test_a_photo_of_the_bag_shows_on_its_public_page(client, bag):
+    cafe, made = bag()
+    photo = {"photo": ("bag.jpg", JPEG, "image/jpeg")}
+    r = client.post(f"/api/bags/{made['id']}/photo", files=photo, headers=cafe.h)
+    url = r.json()["photo_url"]
+    assert url.startswith("/api/photos/")
+    assert client.get(f"/api/public/bags/{made['id']}").json()["photo_url"] == url
+    assert client.get(url).content == JPEG
+
+
+def test_only_the_owner_adds_a_photo_and_only_a_real_one(client, signup, bag):
+    cafe, made = bag()
+    path = f"/api/bags/{made['id']}/photo"
+    photo = {"photo": ("bag.jpg", JPEG, "image/jpeg")}
+    assert client.post(path, files=photo, headers=signup("Dara's Deli").h).status_code == 403
+    words = {"photo": ("bag.jpg", b"not a photo", "image/jpeg")}
+    assert client.post(path, files=words, headers=cafe.h).json()["error"]["code"] == "bad_photo"
+    assert client.get(f"/api/public/bags/{made['id']}").json()["photo_url"] is None
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -156,6 +177,16 @@ def test_a_business_lists_only_its_own_bags_with_reserved_and_left(client, signu
     assert (mine["id"], mine["reserved"], mine["left"]) == (made["id"], 1, 2)
 
 
+def test_a_bag_whose_window_has_ended_leaves_the_public_list(client, db, bag):
+    _, made = bag()
+    stored = db.get(Bag, made["id"])
+    stored.collect_to = utcnow() - timedelta(minutes=1)
+    db.commit()
+    assert client.get("/api/public/bags").json() == []
+    assert client.get(f"/api/public/bags/{made['id']}").json()["open"] is False
+    assert order(client, made["id"]).status_code == 409
+
+
 def test_an_order_with_simulated_payment_is_paid_at_once_with_a_code(client, bag):
     _, made = bag()
     r = order(client, made["id"])
@@ -202,6 +233,16 @@ def test_a_closed_bag_takes_no_orders(client, bag):
     assert closed["status"] == "closed"
     r = order(client, made["id"])
     assert r.status_code == 409 and r.json()["error"]["code"] == "closed"
+
+
+def test_a_business_cannot_order_its_own_bag(client, bag):
+    cafe, made = bag()
+    assert client.get(f"/api/public/bags/{made['id']}", headers=cafe.h).json()["mine"] is True
+    assert client.get(f"/api/public/bags/{made['id']}").json()["mine"] is False
+    body = {"email": "ciara@example.ie"}
+    r = client.post(f"/api/public/bags/{made['id']}/orders", json=body, headers=cafe.h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "own_bag"
+    assert order(client, made["id"]).status_code == 201
 
 
 def test_only_the_owner_closes_or_reads_a_bag(client, signup, bag):
@@ -351,6 +392,19 @@ def test_a_payment_for_a_lapsed_order_is_refunded(client, db, bag, stripe_mode):
     db.commit()
     signed_post(client, completed(checkout_session(stored.id)))
     assert stripe_mode["refund"] == {"payment_intent": "pi_bag"}
+
+
+def test_a_paid_order_has_a_pass_with_its_number_item_and_both_names(client, bag):
+    cafe, made = bag()
+    placed = order(client, made["id"]).json()["order"]
+    card = client.get(f"/api/public/orders/{placed['token']}").json()["pass"]
+    assert card["number"].startswith(f"GL-{placed['code']}-") and len(card["number"]) == 12
+    assert (card["item"], card["from"], card["to"]) == (
+        made["title"],
+        "Áine's Café",
+        "ciara@example.ie",
+    )
+    assert card["scan_url"] == f"/scan/bags/{made['id']}?code={placed['code']}"
 
 
 def test_scanning_a_bag_pass_collects_that_order(client, bag):

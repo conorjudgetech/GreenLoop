@@ -107,6 +107,7 @@ def deal_out(deal: Deal, business: Business) -> dict:
             "id": other.id,
             "name": other.name,
             "area": other.area,
+            "address": other.address,
             "distance_km": apart_km(business, other),
             "handovers": handovers(db, other),
             "partner": handovers(db, other, business) > 0,

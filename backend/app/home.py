@@ -52,7 +52,9 @@ def today(business: Business = Depends(current_business), db: Session = Depends(
     deals = list(db.scalars(query.order_by(Deal.created_at.desc())))
     cards = [deal_out(deal, business) for deal in deals]
     found = select(Signal).where(Signal.business_id == business.id, Signal.status == "new")
-    mine = select(BagOrder).where(BagOrder.status.in_(("paid", "collected")))
+    mine = select(BagOrder).where(
+        BagOrder.business_id == business.id, BagOrder.status.in_(("paid", "collected"))
+    )
     moving = [
         progress_row(deal, business)
         for deal, card in zip(deals, cards, strict=True)

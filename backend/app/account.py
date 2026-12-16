@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app import auth, steps
 from app.auth import current_business
-from app.db import ApiError, as_dict, get_db, utcnow
+from app.db import ApiError, as_dict, get_db, require, utcnow
 from app.deals import cancel_deal
 from app.models import (
     OPEN_DEAL,
@@ -21,6 +21,7 @@ from app.models import (
     Rules,
     Signal,
     Want,
+    area_of,
 )
 
 router = APIRouter()
@@ -37,6 +38,8 @@ def business_out(business: Business) -> dict:
         "payouts_ready",
         "card_brand",
         "card_last4",
+        "address",
+        "closes_at",
     )
     return {key: getattr(business, key) for key in keys}
 
@@ -46,8 +49,9 @@ class Register(BaseModel):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
     password: str = Field(min_length=8)
     name: str = Field(min_length=1, max_length=120)
-    kind: Literal["business", "charity"] = "business"
-    area: Area
+    kind: Literal["business", "charity", "individual"] = "business"
+    area: Area | None = None
+    address: str | None = Field(None, min_length=3, max_length=200)
 
     @field_validator("password")
     @classmethod
@@ -73,12 +77,24 @@ def register(body: Register, db: Session = Depends(get_db)):
     email = body.email.lower()
     if db.scalar(select(Business).where(Business.email == email)):
         raise ApiError(409, "email_taken", "An account with that email already exists.")
+    area = body.area
+    if body.kind == "individual":
+        require(bool(body.address), 422, "no_address", "Add your address.")
+        area = area_of(body.address)
+        require(
+            area is not None,
+            422,
+            "unknown_address",
+            "That address is outside the areas GreenLoop covers. Add the Dublin district.",
+        )
+    require(area is not None, 422, "no_area", "Choose your area.")
     business = Business(
         email=email,
         password_hash=auth.hash_password(body.password),
         name=body.name.strip(),
         kind=body.kind,
-        area=body.area,
+        area=area,
+        address=body.address if body.kind == "individual" else None,
     )
     business.rules = Rules()
     db.add(business)
