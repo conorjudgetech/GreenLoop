@@ -227,6 +227,10 @@ def reserve(
     deal.buyer_approved_at = utcnow()
     if quantity >= left:
         listing.status = "agreed"
+    seller = listing.seller
+    rule = rule_for(deal, seller)
+    if rule:
+        approve_as(db, deal, seller, rule)
     db.commit()
     return deal_out(deal, business)
 
@@ -240,13 +244,26 @@ def get_deal(
     return {**deal_out(deal, business), "events": events_out(db, deal)}
 
 
-def approve_as(db: Session, deal: Deal, business: Business) -> None:
+def rule_for(deal: Deal, owner: Business) -> str | None:
+    if deal.price_cents:
+        return None
+    if owner.rules.auto_approve_free:
+        return "free items"
+    donation = owner.id == deal.seller_id and deal.buyer.kind == "charity"
+    return "donations" if donation and owner.rules.auto_approve_donations else None
+
+
+def approve_as(db: Session, deal: Deal, business: Business, rule: str | None = None) -> None:
     is_seller = business.id == deal.seller_id
     field = "seller_approved_at" if is_seller else "buyer_approved_at"
     if not getattr(deal, field):
         setattr(deal, field, utcnow())
-        role = "seller" if is_seller else "buyer"
-        add_event(db, deal, role, "approved", f"Approved by {business.name}.")
+        if rule:
+            text = f"Approved by the rule {business.name} set for {rule}."
+            add_event(db, deal, "system", "approved", text)
+        else:
+            role = "seller" if is_seller else "buyer"
+            add_event(db, deal, role, "approved", f"Approved by {business.name}.")
     if not (deal.seller_approved_at and deal.buyer_approved_at):
         return
     deal.status = "approved"

@@ -283,6 +283,63 @@ def test_budget_counts_deals_already_agreed_this_month(client, demo, listing):
     assert listing(aine, "40 glass jars")["deals"] == []
 
 
+def test_a_food_donation_to_a_charity_is_auto_approved_by_rule(client, signup, want, listing):
+    aine = signup(auto_approve_donations=True)
+    kitchen = signup("Smithfield Community Kitchen", "Smithfield", kind="charity")
+    want(kitchen, "surplus bread and pastries", "food_beverage", 0)
+    deal = listing(aine, "6 sourdough loaves, free")["deals"][0]
+    assert deal["price_cents"] == 0 and deal["seller_approved_at"]
+    assert deal["buyer_approved_at"] is None
+
+
+def test_a_priced_deal_is_never_auto_approved(client, signup, want, listing):
+    aine = signup(auto_approve_donations=True)
+    candles = signup(
+        "Liberties Candle Co",
+        "The Liberties",
+        kind="charity",
+        monthly_budget_cents=6000,
+    )
+    want(candles, JARS)
+    deal = listing(aine)["deals"][0]
+    assert deal["price_cents"] == 5400 and deal["seller_approved_at"] is None
+
+
+GROUNDS = ("spent coffee grounds for growing mushrooms", "horticulture_organic", 0)
+
+
+def test_a_free_deal_with_both_rules_on_is_ready_with_nobody_asked(client, signup, want, listing):
+    aine = signup(auto_approve_free=True)
+    grower = signup("Drumcondra Mushroom Co", "Drumcondra", auto_approve_free=True)
+    want(grower, *GROUNDS)
+    deal = listing(aine, "2 kg coffee grounds")["deals"][0]
+    assert deal["status"] == "approved"
+    assert client.get(f"/api/deals/{deal['id']}/pass", headers=grower.h).json()["code"]
+
+
+def test_the_rule_for_free_items_never_approves_a_price(client, signup, want, listing):
+    aine = signup(auto_approve_free=True)
+    candles = signup(
+        "Liberties Candle Co",
+        "The Liberties",
+        auto_approve_free=True,
+        monthly_budget_cents=6000,
+    )
+    want(candles, JARS)
+    deal = listing(aine)["deals"][0]
+    assert deal["price_cents"] == 5400 and deal["status"] == "agreed"
+    assert deal["seller_approved_at"] is None and deal["buyer_approved_at"] is None
+
+
+def test_a_fixed_price_is_offered_in_full_and_never_blocked(client, db, signup, want, listing):
+    farm = signup("Poolbeg Urban Farm", "Ringsend", floor_percent=100)
+    workshop = signup("Liberties Furniture Workshop", "The Liberties", monthly_budget_cents=5000)
+    want(workshop, "broken pallets or other dry timber", "raw_materials", 300)
+    deal = listing(farm, "6 broken pallets, €3 each")["deals"][0]
+    assert deal["price_cents"] == 1800
+    assert [event.kind for event in events_of(db, deal["id"])][-2:] == ["offer", "accepted"]
+
+
 def test_rules_can_be_changed_within_limits(client, signup):
     aine = signup()
     rules = client.get("/api/rules", headers=aine.h).json()

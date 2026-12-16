@@ -224,6 +224,14 @@ def test_a_free_deal_goes_straight_to_the_pass(client, signup, listing):
     assert len(pass_code(client, farms, deal["id"])) == 4
 
 
+def test_a_charity_reservation_can_be_approved_by_the_seller_rule(client, signup, listing):
+    aine = signup(auto_approve_donations=True)
+    kitchen = signup("Smithfield Community Kitchen", "Smithfield", kind="charity")
+    item = listing(aine, "8 croissants", price_cents=0)["listing"]
+    deal = client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=kitchen.h).json()
+    assert detail(client, kitchen, deal["id"])["next"] == "show_pass"
+
+
 def test_a_partial_handover_reduces_the_listing(client, db, signup, listing):
     aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
     item = listing(aine, "10 hessian coffee sacks")["listing"]

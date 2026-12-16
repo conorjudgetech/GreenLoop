@@ -4,6 +4,7 @@ from typing import Literal
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     Float,
     ForeignKey,
     Integer,
@@ -90,6 +91,8 @@ class Rules(Base):
     floor_percent: Mapped[int] = mapped_column(Integer, default=90)
     monthly_budget_cents: Mapped[int] = mapped_column(Integer, default=0)
     max_distance_km: Mapped[int] = mapped_column(Integer, default=5)
+    auto_approve_donations: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_approve_free: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Listing(Base):

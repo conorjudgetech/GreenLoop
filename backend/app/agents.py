@@ -13,8 +13,10 @@ from app.db import as_dict, get_db
 from app.deals import (
     add_event,
     amount,
+    approve_as,
     available,
     lock_listing,
+    rule_for,
     spent_this_month,
 )
 from app.models import OPEN_DEAL, Business, Deal, Listing, Want
@@ -107,11 +109,15 @@ def rules_summary(business: Business, role: str, budget_left: int) -> list[str]:
             if fixed
             else f"Lowest price: {rules.floor_percent}% of the listed price"
         )
+        if rules.auto_approve_donations:
+            lines.append("Donations to charities are approved automatically")
     elif rules.monthly_budget_cents:
         left = euro(max(budget_left, 0))
         lines.append(f"Monthly budget: {euro(rules.monthly_budget_cents)}, {left} left")
     else:
         lines.append("Monthly budget: none, so free items only")
+    if rules.auto_approve_free:
+        lines.append("Free items are approved without asking")
     lines.append(f"Distance: within {rules.max_distance_km} km")
     lines.append("Payments always need a person to approve")
     return lines
@@ -245,6 +251,10 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
         return deal
     if quantity >= talk.available:
         listing.status = "agreed"
+    for owner in (listing.seller, buyer):
+        rule = rule_for(deal, owner)
+        if rule:
+            approve_as(db, deal, owner, rule)
     return deal
 
 
@@ -274,6 +284,8 @@ class RulesIn(BaseModel):
     floor_percent: int = Field(90, ge=50, le=100)
     monthly_budget_cents: int = Field(0, ge=0, le=10_000_000)
     max_distance_km: int = Field(5, ge=1, le=50)
+    auto_approve_donations: bool = False
+    auto_approve_free: bool = False
 
 
 def rules_out(business: Business) -> dict:
