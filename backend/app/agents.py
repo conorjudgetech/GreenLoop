@@ -243,7 +243,10 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
     origin = {
         "photo": "a photo",
         "text": "a few words",
+        "square": "Square",
     }
+    if listing.source in ("square", "sensor"):
+        add_event(db, deal, "system", "spotted", f"Spotted by {origin[listing.source]}.")
     model = "simulated AI" if listing.ai_model == ai.SIMULATED else listing.ai_model
     drafted = f"Drafted from {origin[listing.source]} by {model}."
     add_event(db, deal, "seller_agent", "drafted", drafted, model=listing.ai_model)

@@ -172,6 +172,29 @@ class DealEvent(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class Signal(Base):
+    __tablename__ = "signals"
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
+    source: Mapped[str] = mapped_column(String(20))
+    item: Mapped[str] = mapped_column(String(120))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit: Mapped[str] = mapped_column(String(20), default="pieces")
+    reason: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default="new")
+    created_at: Mapped[datetime] = created_column()
+
+
+class Connection(Base):
+    __tablename__ = "connections"
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
+    provider: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default="connected")
+    access_token: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = created_column()
+
+
 class Photo(Base):
     __tablename__ = "photos"
     id: Mapped[str] = id_column()

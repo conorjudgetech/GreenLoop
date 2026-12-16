@@ -35,14 +35,13 @@ def make_token(business_id: str, purpose: str = "session", lifetime=timedelta(da
     return jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
 
 
-# Source: https://pyjwt.readthedocs.io/en/stable/usage.html#requiring-presence-of-claims
-def read_token(token: str) -> str:
+def read_token(token: str, purpose: str = "session") -> str:
     try:
-        claims = jwt.decode(
-            token, settings.jwt_secret, algorithms=["HS256"], options={"require": ["exp", "sub"]}
-        )
-    except jwt.PyJWTError as error:
-        raise ApiError(401, "not_signed_in", "Please sign in again.") from error
+        claims = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        claims = {}
+    if claims.get("purpose") != purpose or not claims.get("sub"):
+        raise ApiError(401, "not_signed_in", "Please sign in again.")
     return claims["sub"]
 
 

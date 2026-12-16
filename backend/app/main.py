@@ -11,6 +11,7 @@ from app import (
     home,
     listings,
     say,
+    signals,
     wants,
 )
 from app.config import settings
@@ -70,6 +71,7 @@ for module in (
     wants,
     agents,
     deals,
+    signals,
     home,
     say,
 ):

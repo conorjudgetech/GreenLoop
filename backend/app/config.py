@@ -16,6 +16,7 @@ class Settings:
         self.demo_careless_seller = e.get("DEMO_CARELESS_SELLER", "false").lower() == "true"
         self.database_url = e.get("DATABASE_URL", "sqlite:///./greenloop.db")
         self.jwt_secret = e.get("JWT_SECRET", DEFAULT_JWT_SECRET)
+        self.public_url = e.get("PUBLIC_URL", "http://localhost:5301").rstrip("/")
         self.cors_origins = e.get("CORS_ORIGINS", "http://localhost:5301").split(",")
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
@@ -28,10 +29,13 @@ class Settings:
         self.azure_openai_key = e.get("AZURE_OPENAI_KEY", "")
         self.gemini_api_key = e.get("GEMINI_API_KEY", "")
 
+        self.square_mode = e.get("SQUARE_MODE", "simulated")
+        self.square_app_id = e.get("SQUARE_APP_ID", "")
+        self.square_app_secret = e.get("SQUARE_APP_SECRET", "")
+        self.square_base_url = e.get("SQUARE_BASE_URL", "https://connect.squareupsandbox.com")
+
     def modes(self) -> dict[str, str]:
-        return {
-            "ai": self.ai_mode,
-        }
+        return {"ai": self.ai_mode, "square": self.square_mode}
 
     def ai_ready(self, name: str) -> bool:
         if name == "azure":
@@ -65,6 +69,8 @@ class Settings:
                 found.append(f"{name.upper()}_MODE must be simulated or {real[name]}.")
         if self.ai_mode == "live":
             found += self.ai_problems()
+        if self.square_mode == "live" and not (self.square_app_id and self.square_app_secret):
+            found.append("SQUARE_MODE=live needs SQUARE_APP_ID and SQUARE_APP_SECRET.")
         if self.env == "production":
             # Source: https://www.rfc-editor.org/rfc/rfc7518#section-3.2
             if self.jwt_secret == DEFAULT_JWT_SECRET or len(self.jwt_secret) < 32:
