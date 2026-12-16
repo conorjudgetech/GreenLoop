@@ -31,6 +31,13 @@ class Fit(BaseModel):
     reason: str = Field("", max_length=200)
 
 
+class Wanted(BaseModel):
+    text: str = Field(min_length=3, max_length=300)
+    category: Category
+    quantity: int | None = Field(None, ge=1, le=100_000)
+    max_price_cents: int = Field(0, ge=0, le=10_000_000)
+
+
 class Move(BaseModel):
     action: Literal["offer", "counter", "accept", "walk_away"]
     price_cents: int = Field(0, ge=0)
@@ -304,6 +311,10 @@ def draft(text: str, filename: str = "") -> tuple[list[Item], str]:
     return simulated_draft(filename, text), SIMULATED
 
 
+# See also: https://docs.python.org/3/library/re.html#regular-expression-syntax
+PRICE_PATTERN = re.compile(
+    r"(?:€|\beur(?:o|os)?\b)\s*(\d+(?:[.,]\d{1,2})?)|(\d+(?:[.,]\d{1,2})?)\s*(?:€|euros?\b)"
+)
 AMOUNT = r"(\d+(?:[.,]\d{1,2})?)"
 EACH = r"\s*(?:each|apiece|a piece|per\s+\w+)"
 FOR_ALL = r"\s*(?:for\s+)?(?:the\s+lot|all|everything|in\s+total|altogether)\b"
@@ -315,6 +326,19 @@ ASKED_PRICE = re.compile(
 FREE_PATTERN = re.compile(
     r"^free\b(?![\s-]*(?:range|of|from)\b)|(?:[,;.]\s*|\bfor\s+)free\b(?=\s*(?:$|[,;.!]|to\b))"
 )
+ASKING = (
+    r"(?:find|needs?(?!\s+(?:me|my|you|your)\b)|looking for|look for|wanted|get me|source|buy"
+    r"|searching for)"
+)
+REQUEST_PATTERN = re.compile(rf"\b{ASKING}\b")
+ASKED_PATTERN = re.compile(
+    rf"\b{ASKING}\s+(?:me\s+|us\s+)?(?:some\s+|a\s+|an\s+|\d+\s+)?([a-z][a-z -]{{2,60}}?)"
+    r"(?=[,.]|\s+up to|\s+for\b|\s+under\b|$)"
+)
+
+
+def said(text: str) -> str:
+    return "request" if REQUEST_PATTERN.search(text.lower()) else "listing"
 
 
 def cents_of(priced: re.Match) -> int:
@@ -329,6 +353,33 @@ def stated_price(text: str, quantity: int) -> int | None:
     if priced and (quantity == 1 or priced.group("each")):
         return cents_of(priced)
     return None
+
+
+def simulated_want(text: str) -> Wanted:
+    lowered = text.lower()
+    priced = PRICE_PATTERN.search(lowered)
+    most = cents_of(priced) if priced else 0
+    words = re.findall(r"[a-z]+|\d+", PRICE_PATTERN.sub(" ", lowered))
+    counts = [word for word in words if word.isdigit() or word in NUMBER_WORDS]
+    firm = [word for word in counts if word not in ("a", "an")]
+    quantity = None
+    if firm:
+        quantity = int(firm[0]) if firm[0].isdigit() else NUMBER_WORDS[firm[0]]
+        quantity = min(max(quantity, 1), 100_000)
+    elif counts:
+        quantity = 1
+    entry = known(lowered)
+    if entry:
+        return Wanted(text=entry[1], category=entry[2], quantity=quantity, max_price_cents=most)
+    asked = ASKED_PATTERN.search(lowered)
+    item = (asked.group(1) if asked else lowered).strip(" .").capitalize()[:300]
+    if len(item) < 3:
+        item = text[:300]
+    return Wanted(text=item, category="other", quantity=quantity, max_price_cents=most)
+
+
+def want_from(text: str) -> tuple[Wanted, str]:
+    return simulated_want(text), SIMULATED
 
 
 def known_price(item: Item) -> tuple[int, int]:

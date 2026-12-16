@@ -9,6 +9,7 @@ from app import (
     agents,
     deals,
     listings,
+    say,
     wants,
 )
 from app.config import settings
@@ -68,6 +69,7 @@ for module in (
     wants,
     agents,
     deals,
+    say,
 ):
     api.include_router(module.router)
 app.include_router(api)
