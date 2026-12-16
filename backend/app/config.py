@@ -13,6 +13,7 @@ class Settings:
         e = os.environ if env is None else env
         self.env = e.get("ENV", "development")
         self.demo_mode = e.get("DEMO_MODE", "false").lower() == "true"
+        self.demo_careless_seller = e.get("DEMO_CARELESS_SELLER", "false").lower() == "true"
         self.database_url = e.get("DATABASE_URL", "sqlite:///./greenloop.db")
         self.jwt_secret = e.get("JWT_SECRET", DEFAULT_JWT_SECRET)
         self.cors_origins = e.get("CORS_ORIGINS", "http://localhost:5301").split(",")

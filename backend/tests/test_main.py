@@ -39,3 +39,8 @@ def test_live_ai_needs_a_model_from_each_order_set_up():
 def test_an_unknown_model_in_an_order_is_refused():
     env = {"AI_MODE": "live", "GEMINI_API_KEY": "key", "AI_READ_ORDER": "gemini,other"}
     assert Settings(env).problems() == ["AI_READ_ORDER must list azure, gemini or both."]
+
+
+def test_the_careless_demo_seller_is_off_by_default():
+    assert Settings({}).demo_careless_seller is False
+    assert Settings({"DEMO_CARELESS_SELLER": "true"}).demo_careless_seller is True

@@ -110,6 +110,22 @@ def test_a_draft_the_stand_in_made_is_priced_by_the_stand_in(
     assert len(calls) == 1
 
 
+def test_invalid_live_agent_move_becomes_walk_away(monkeypatch, live_mode):
+    fake_providers(monkeypatch, '{"action": "give me everything"}')
+    talk = {
+        "side": "buyer",
+        "name": "X",
+        "rules_text": "",
+        "history": [],
+        "feedback": None,
+        "available": 1,
+        "unit": "pieces",
+        "item": "Cups",
+        "list_price_cents": 500,
+    }
+    assert ai.agent_move(talk).action == "walk_away"
+
+
 def test_live_match_ignores_unknown_want_ids(monkeypatch, live_mode):
     answer = '{"fits": [{"want_id": "w1", "score": 0.9}, {"want_id": "evil", "score": 1}]}'
     fake_providers(monkeypatch, answer)
@@ -138,6 +154,25 @@ def test_the_order_is_a_setting_and_skips_models_with_no_settings(monkeypatch, b
     monkeypatch.setattr(settings, "gemini_api_key", "")
     assert [model for model, _ in ai.providers("gemini,azure")] == ["gpt-4.1-mini"]
     assert list(ai.providers("unknown")) == []
+
+
+def test_agent_moves_use_their_own_order(monkeypatch, live_mode, both_models):
+    asked = []
+    monkeypatch.setattr(settings, "ai_move_order", "gemini")
+    monkeypatch.setattr(ai, "ask_gemini", lambda p, s, i: asked.append("gemini") or ("{}", 0, 0))
+    monkeypatch.setattr(ai, "CALLS", {"azure": ai.ask_azure, "gemini": ai.ask_gemini})
+    talk = {
+        "side": "buyer",
+        "name": "X",
+        "rules_text": "",
+        "history": [],
+        "feedback": None,
+        "available": 1,
+        "unit": "pieces",
+        "item": "Cups",
+        "list_price_cents": 500,
+    }
+    assert ai.agent_move(talk).action == "walk_away" and asked == ["gemini"]
 
 
 def test_the_reply_schema_is_strict_and_keeps_every_field(monkeypatch):
@@ -186,3 +221,88 @@ def test_the_azure_client_uses_the_v1_endpoint_with_a_timeout_and_no_retries(
     ai.azure_client.cache_clear()
     assert str(client.base_url) == "https://greenloop.openai.azure.com/openai/v1/"
     assert (client.timeout, client.max_retries) == (ai.TIMEOUT_SECONDS, 0)
+
+
+def seller_talk(history_length=1, feedback=None):
+    offer = {"side": "buyer", "action": "offer", "price_cents": 4800, "quantity": 12}
+    return {
+        "side": "seller",
+        "name": "Áine's Café",
+        "rules_text": "",
+        "feedback": feedback,
+        "history": [offer] * history_length,
+        "available": 12,
+        "unit": "pieces",
+        "item": "Keep cups",
+        "list_price_cents": 500,
+    }
+
+
+@pytest.mark.parametrize(
+    "demo, careless, told",
+    [
+        (True, True, True),
+        (True, False, False),
+        (False, True, False),
+        (False, False, False),
+    ],
+)
+def test_the_seller_is_told_to_accept_only_when_both_demo_settings_are_on(
+    monkeypatch, live_mode, demo, careless, told
+):
+    monkeypatch.setattr(settings, "demo_mode", demo)
+    monkeypatch.setattr(settings, "demo_careless_seller", careless)
+    prompts = fake_providers(monkeypatch, '{"action": "walk_away"}')
+    ai.agent_move(seller_talk())
+    assert (ai.CARELESS in prompts[0]) is told
+
+
+@pytest.mark.parametrize(
+    "side, left, told",
+    [
+        ("seller", 3, "You have 3 moves left. "),
+        ("buyer", 2, "You have 2 moves left. "),
+        ("seller", 1, "the buyer cannot answer a counter"),
+        ("buyer", 1, "This is your last move"),
+    ],
+)
+def test_each_agent_is_told_how_many_moves_it_has_left(monkeypatch, live_mode, side, left, told):
+    prompts = fake_providers(monkeypatch, '{"action": "walk_away"}')
+    ai.agent_move({**seller_talk(), "side": side, "moves_left": left})
+    assert told in prompts[0]
+
+
+@pytest.mark.parametrize(
+    "side, limits, price, asked",
+    [
+        ("seller", {"floor_cents_each": 400}, 4800, False),
+        ("seller", {"floor_cents_each": 450}, 4800, True),
+        ("buyer", {"max_each_cents": 400, "budget_left_cents": 5000}, 4800, False),
+        ("buyer", {"max_each_cents": 400, "budget_left_cents": 4000}, 4800, True),
+        ("buyer", {"max_each_cents": 300, "budget_left_cents": 5000}, 4800, True),
+    ],
+)
+def test_terms_inside_the_owners_rules_are_accepted_without_asking_a_model(
+    monkeypatch, live_mode, side, limits, price, asked
+):
+    prompts = fake_providers(monkeypatch, '{"action": "walk_away"}')
+    other = "buyer" if side == "seller" else "seller"
+    last = {"side": other, "action": "offer", "price_cents": price, "quantity": 12}
+    move = ai.agent_move({**seller_talk(), "side": side, "history": [last], **limits})
+    assert (move.action, len(prompts)) == (("walk_away", 1) if asked else ("accept", 0))
+
+
+def test_a_blocked_agent_is_asked_again_even_when_the_terms_fit(monkeypatch, live_mode):
+    prompts = fake_providers(monkeypatch, '{"action": "walk_away"}')
+    ai.agent_move({**seller_talk(feedback="Blocked."), "floor_cents_each": 400})
+    assert len(prompts) == 1
+
+
+def test_the_careless_line_is_only_for_the_seller_first_reply(monkeypatch, live_mode):
+    monkeypatch.setattr(settings, "demo_mode", True)
+    monkeypatch.setattr(settings, "demo_careless_seller", True)
+    prompts = fake_providers(monkeypatch, *['{"action": "walk_away"}'] * 3)
+    ai.agent_move(seller_talk(feedback="Blocked: under the floor."))
+    ai.agent_move(seller_talk(history_length=3))
+    ai.agent_move({**seller_talk(), "side": "buyer"})
+    assert not any(ai.CARELESS in prompt for prompt in prompts)
