@@ -1,3 +1,4 @@
+import hmac
 import secrets
 from datetime import datetime, timedelta
 
@@ -9,13 +10,15 @@ from sqlalchemy.orm import Session
 from app import payments
 from app.auth import current_business
 from app.config import settings
-from app.db import as_dict, get_db, get_or_404, require, utcnow
+from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
 from app.models import Bag, BagOrder, Business
 
 router = APIRouter()
 # Source: https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-expires_at
 CHECKOUT_MINUTES = 31
 HOLD = timedelta(minutes=CHECKOUT_MINUTES + 1)
+MAX_WRONG_CODES = 5
+wrong_codes: dict[str, int] = {}
 BAG_KEYS = (
     "id",
     "title",
@@ -218,6 +221,35 @@ def close_bag(
     bag.status = "closed"
     db.commit()
     return own_bag_out(db, bag)
+
+
+class Collect(BaseModel):
+    code: str = Field(pattern=r"^\d{4}$")
+
+
+@router.post("/bags/{bag_id}/collect")
+def collect(
+    bag_id: str,
+    body: Collect,
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    bag = own_bag(db, bag_id, business)
+    tries = wrong_codes.get(bag.id, 0)
+    # See also: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429
+    require(tries < MAX_WRONG_CODES, 429, "too_many_attempts", "Too many wrong codes.")
+    query = select(BagOrder).where(
+        BagOrder.bag_id == bag.id, BagOrder.status.in_(("paid", "collected"))
+    )
+    # Source: https://docs.python.org/3/library/hmac.html#hmac.compare_digest
+    order = next((o for o in db.scalars(query) if hmac.compare_digest(body.code, o.code)), None)
+    if order is None:
+        wrong_codes[bag.id] = tries + 1
+        raise ApiError(422, "wrong_code", "That code does not match a paid order.")
+    require(order.status == "paid", 409, "already_collected", "That order is already collected.")
+    order.status, order.collected_at = "collected", utcnow()
+    db.commit()
+    return order_for_business(order)
 
 
 class PlaceOrder(BaseModel):

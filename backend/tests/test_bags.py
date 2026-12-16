@@ -33,6 +33,10 @@ def own(client, party, bag_id):
     return client.get(f"/api/bags/{bag_id}", headers=party.h).json()
 
 
+def collect(client, party, bag_id, code):
+    return client.post(f"/api/bags/{bag_id}/collect", json={"code": code}, headers=party.h)
+
+
 def test_a_business_puts_out_a_bag_saying_what_is_in_it(bag):
     _, made = bag()
     assert made["title"] == "Pastries and a sandwich" and made["status"] == "open"
@@ -157,3 +161,45 @@ def test_the_owner_sees_the_orders_without_their_codes(client, bag):
     [seen] = own(client, cafe, made["id"])["orders"]
     assert (seen["email"], seen["status"]) == ("ciara@example.ie", "paid")
     assert not {"code", "token", "payment_ref"} & set(seen)
+
+
+def test_the_right_code_marks_the_order_collected(client, bag):
+    cafe, made = bag()
+    placed = order(client, made["id"]).json()["order"]
+    r = collect(client, cafe, made["id"], placed["code"])
+    assert r.status_code == 200 and r.json()["status"] == "collected"
+    assert own(client, cafe, made["id"])["collected"] == 1
+    page = client.get(f"/api/public/orders/{placed['token']}").json()
+    assert page["status"] == "collected" and page["collected_at"]
+
+
+def test_an_order_is_collected_only_once(client, bag):
+    cafe, made = bag()
+    code = order(client, made["id"]).json()["order"]["code"]
+    collect(client, cafe, made["id"], code)
+    r = collect(client, cafe, made["id"], code)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "already_collected"
+
+
+def test_a_wrong_code_is_refused(client, bag):
+    cafe, made = bag()
+    code = order(client, made["id"]).json()["order"]["code"]
+    wrong = "0000" if code != "0000" else "1111"
+    r = collect(client, cafe, made["id"], wrong)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "wrong_code"
+
+
+def test_collecting_stops_after_five_wrong_codes(client, bag):
+    cafe, made = bag()
+    code = order(client, made["id"]).json()["order"]["code"]
+    wrong = "0000" if code != "0000" else "1111"
+    for _ in range(5):
+        collect(client, cafe, made["id"], wrong)
+    assert collect(client, cafe, made["id"], code).status_code == 429
+
+
+def test_only_the_owner_collects(client, signup, bag):
+    _, made = bag()
+    code = order(client, made["id"]).json()["order"]["code"]
+    other = signup("Oxlip Bakery", "Temple Bar")
+    assert collect(client, other, made["id"], code).status_code == 403
