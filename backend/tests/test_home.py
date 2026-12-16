@@ -60,3 +60,81 @@ def test_impact_counts_donations_and_leaves_pending_factors_at_zero(client, sign
     client.post(f"/api/deals/{deal['id']}/scan", json={"code": code}, headers=aine.h)
     body = client.get("/api/impact", headers=aine.h).json()
     assert (body["donated_count"], body["kg_diverted"], body["kg_co2e_avoided"]) == (1, 5, 0)
+
+
+def test_activity_lists_each_exchange_with_its_role_item_and_partner(client, agreed):
+    aine, candles, deal_id = agreed
+    complete(client, aine, candles, deal_id)
+    sold = client.get("/api/impact", headers=aine.h).json()
+    bought = client.get("/api/impact", headers=candles.h).json()
+    [row] = sold["history"]
+    assert (
+        row["id"],
+        row["item"],
+        row["quantity"],
+        row["unit"],
+        row["partner"],
+        row["role"],
+        row["price_cents"],
+        row["kg"],
+    ) == (deal_id, "Keep cups", 12, "pieces", "Liberties Candle Co", "sold", 5400, 2.4)
+    assert bought["history"][0]["role"] == "bought"
+    assert sold["by_item"] == [{"item": "Keep cups", "kg": 2.4, "photo_url": None}]
+    [partner] = sold["partners"]
+    assert (partner["name"], partner["kind"], partner["face_url"], partner["count"]) == (
+        "Liberties Candle Co",
+        "business",
+        None,
+        1,
+    )
+
+
+def test_activity_counts_only_the_period_asked_for(client, agreed, db):
+    from datetime import timedelta
+
+    from app.db import utcnow
+    from app.models import Deal
+
+    aine, candles, deal_id = agreed
+    complete(client, aine, candles, deal_id)
+    db.get(Deal, deal_id).completed_at = utcnow() - timedelta(days=400)
+    db.commit()
+    for period, count in (("month", 0), ("year", 0), ("all", 1)):
+        body = client.get("/api/impact", params={"period": period}, headers=aine.h).json()
+        assert (body["period"], body["completed"]) == (period, count)
+
+
+def test_bags_collected_by_the_public_are_one_sale_a_bag(client, signup):
+    from datetime import timedelta
+
+    from app.db import utcnow
+
+    cafe = signup()
+    start = utcnow() + timedelta(minutes=5)
+    bag = client.post(
+        "/api/bags",
+        json={
+            "title": "Bread",
+            "price_cents": 200,
+            "worth_cents": 600,
+            "quantity": 4,
+            "collect_from": start.isoformat(),
+            "collect_to": (start + timedelta(hours=1)).isoformat(),
+        },
+        headers=cafe.h,
+    ).json()
+    for n in range(2):
+        placed = client.post(
+            f"/api/public/bags/{bag['id']}/orders", json={"email": f"p{n}@example.ie"}
+        ).json()["order"]
+        client.post(f"/api/bags/{bag['id']}/collect", json={"code": placed["code"]}, headers=cafe.h)
+    body = client.get("/api/impact", headers=cafe.h).json()
+    [row] = body["history"]
+    assert (row["partner"], row["role"], row["quantity"], row["price_cents"], row["kg"]) == (
+        "The public",
+        "sold",
+        2,
+        400,
+        0.4,
+    )
+    assert body["partners"][0]["kind"] == "public" and body["euro_reclaimed_cents"] == 400
