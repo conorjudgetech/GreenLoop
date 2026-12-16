@@ -11,6 +11,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    UniqueConstraint,
     func,
     or_,
     select,
@@ -210,6 +211,38 @@ class Photo(Base):
     media_type: Mapped[str] = mapped_column(String(20))
     data: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = created_column()
+
+
+class Bag(Base):
+    __tablename__ = "bags"
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
+    title: Mapped[str] = mapped_column(String(120), default="Evening bag")
+    price_cents: Mapped[int] = mapped_column(Integer)
+    worth_cents: Mapped[int] = mapped_column(Integer)
+    quantity: Mapped[int] = mapped_column(Integer)
+    collect_from: Mapped[datetime] = mapped_column(UTCDateTime)
+    collect_to: Mapped[datetime] = mapped_column(UTCDateTime)
+    photo_url: Mapped[str | None] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    created_at: Mapped[datetime] = created_column()
+    business: Mapped[Business] = relationship(lazy="joined")
+
+
+class BagOrder(Base):
+    __tablename__ = "bag_orders"
+    __table_args__ = (UniqueConstraint("bag_id", "code"),)
+    id: Mapped[str] = id_column()
+    bag_id: Mapped[str] = fk("bags.id")
+    email: Mapped[str] = mapped_column(String(255))
+    code: Mapped[str] = mapped_column(String(4))
+    status: Mapped[str] = mapped_column(String(20), default="reserved")
+    payment_ref: Mapped[str | None] = mapped_column(String(120))
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = created_column()
+    paid_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    collected_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    bag: Mapped[Bag] = relationship(lazy="joined")
 
 
 def handovers(db: Session, business: Business, other: Business | None = None) -> int:

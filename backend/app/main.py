@@ -7,6 +7,7 @@ from starlette.exceptions import HTTPException
 from app import (
     account,
     agents,
+    bags,
     deals,
     home,
     listings,
@@ -76,6 +77,7 @@ for module in (
     signals,
     home,
     say,
+    bags,
 ):
     api.include_router(module.router)
 app.include_router(api)
