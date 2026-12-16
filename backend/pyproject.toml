@@ -16,7 +16,7 @@ ignore = ["B008"]
 "tests/conftest.py" = ["E402"]
 
 [tool.ruff.format]
-exclude = ["app/signals.py"]
+exclude = ["app/passkeys.py", "app/signals.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

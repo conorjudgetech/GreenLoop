@@ -1,0 +1,145 @@
+from datetime import timedelta
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+from webauthn import (
+    base64url_to_bytes,
+    generate_registration_options,
+    verify_registration_response,
+)
+from webauthn.helpers import bytes_to_base64url, options_to_json_dict, parse_client_data_json
+from webauthn.helpers.exceptions import WebAuthnException
+from webauthn.helpers.structs import (
+    AuthenticatorAttachment,
+    AuthenticatorSelectionCriteria,
+    PublicKeyCredentialDescriptor,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
+
+from app.auth import current_business
+from app.config import settings
+from app.db import ApiError, get_db, require, utcnow
+from app.models import Business, Deal, Passkey, PasskeyChallenge
+
+router = APIRouter()
+# Source: https://www.w3.org/TR/webauthn-3/#sctn-timeout-recommended-range
+CEREMONY = timedelta(minutes=5)
+# Source: https://www.w3.org/TR/webauthn-3/#enum-userVerificationRequirement
+REQUIRED = UserVerificationRequirement.REQUIRED
+
+
+# Source: https://www.w3.org/TR/webauthn-3/#rp-id
+def rp_id() -> str:
+    return urlparse(settings.public_url).hostname or "localhost"
+
+
+def origin() -> str:
+    url = urlparse(settings.public_url)
+    return f"{url.scheme}://{url.netloc}"
+
+
+def passkeys_of(db: Session, business: Business) -> list[Passkey]:
+    query = select(Passkey).where(Passkey.business_id == business.id).order_by(Passkey.created_at)
+    return list(db.scalars(query))
+
+
+def passkey_out(passkey: Passkey) -> dict:
+    return {"id": passkey.id, "label": passkey.label, "created_at": passkey.created_at.isoformat()}
+
+
+def descriptors(passkeys: list[Passkey]) -> list[PublicKeyCredentialDescriptor]:
+    return [PublicKeyCredentialDescriptor(id=base64url_to_bytes(p.credential_id)) for p in passkeys]
+
+
+def new_challenge(db: Session, business: Business, purpose: str, challenge: bytes,
+                  deal: Deal | None = None) -> None:
+    db.add(PasskeyChallenge(business_id=business.id, purpose=purpose, challenge=bytes_to_base64url(
+        challenge), deal_id=deal.id if deal else None))
+    db.commit()
+
+
+def refused() -> ApiError:
+    return ApiError(403, "passkey_refused", "That passkey did not match.")
+
+
+def use_challenge(db: Session, business: Business, purpose: str, answer: dict,
+                  deal: Deal | None = None) -> bytes:
+    try:
+        client_data = base64url_to_bytes(answer["response"]["clientDataJSON"])
+        challenge = bytes_to_base64url(parse_client_data_json(client_data).challenge)
+    except (KeyError, TypeError, ValueError, WebAuthnException) as exc:
+        raise refused() from exc
+    used = db.execute(
+        update(PasskeyChallenge)
+        .where(
+            PasskeyChallenge.challenge == challenge,
+            PasskeyChallenge.business_id == business.id,
+            PasskeyChallenge.purpose == purpose,
+            PasskeyChallenge.deal_id == (deal.id if deal else None),
+            PasskeyChallenge.used_at.is_(None),
+            PasskeyChallenge.created_at > utcnow() - CEREMONY,
+        )
+        .values(used_at=utcnow())
+    )
+    db.commit()
+    if used.rowcount != 1:
+        raise refused()
+    return base64url_to_bytes(challenge)
+
+
+@router.get("/passkeys")
+def list_passkeys(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    return [passkey_out(p) for p in passkeys_of(db, business)]
+
+
+@router.post("/passkeys/start")
+def start_adding(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    options = generate_registration_options(
+        rp_id=rp_id(),
+        rp_name="GreenLoop",
+        # Source: https://www.w3.org/TR/webauthn-3/#sctn-user-handle-privacy
+        user_id=business.id.encode(),
+        user_name=business.email,
+        user_display_name=business.name,
+        timeout=int(CEREMONY.total_seconds() * 1000),
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            authenticator_attachment=AuthenticatorAttachment.PLATFORM,
+            resident_key=ResidentKeyRequirement.REQUIRED,
+            user_verification=REQUIRED,
+        ),
+        exclude_credentials=descriptors(passkeys_of(db, business)),
+    )
+    new_challenge(db, business, "add", options.challenge)
+    return options_to_json_dict(options)
+
+
+class NewPasskey(BaseModel):
+    credential: dict
+    label: str = Field("Passkey", min_length=1, max_length=60)
+
+
+@router.post("/passkeys/finish", status_code=201)
+def finish_adding(
+    body: NewPasskey, business: Business = Depends(current_business), db: Session = Depends(get_db)
+):
+    expected = use_challenge(db, business, "add", body.credential)
+    try:
+        verified = verify_registration_response(
+            credential=body.credential, expected_challenge=expected, expected_rp_id=rp_id(),
+            expected_origin=origin(), require_user_verification=True,
+        )
+    except (WebAuthnException, ValueError) as exc:
+        raise refused() from exc
+    credential_id = bytes_to_base64url(verified.credential_id)
+    taken = db.scalar(select(Passkey).where(Passkey.credential_id == credential_id))
+    require(taken is None, 409, "passkey_taken", "That passkey is already added.")
+    passkey = Passkey(business_id=business.id, credential_id=credential_id,
+                      public_key=verified.credential_public_key, sign_count=verified.sign_count,
+                      label=body.label.strip() or "Passkey")
+    db.add(passkey)
+    db.commit()
+    return passkey_out(passkey)

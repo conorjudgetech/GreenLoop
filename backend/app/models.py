@@ -204,6 +204,28 @@ class Connection(Base):
     created_at: Mapped[datetime] = created_column()
 
 
+class Passkey(Base):
+    __tablename__ = "passkeys"
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
+    credential_id: Mapped[str] = mapped_column(String(255), unique=True)
+    public_key: Mapped[bytes] = mapped_column(LargeBinary)
+    sign_count: Mapped[int] = mapped_column(Integer, default=0)
+    label: Mapped[str] = mapped_column(String(60))
+    created_at: Mapped[datetime] = created_column()
+
+
+class PasskeyChallenge(Base):
+    __tablename__ = "passkey_challenges"
+    id: Mapped[str] = id_column()
+    business_id: Mapped[str] = fk("businesses.id")
+    purpose: Mapped[str] = mapped_column(String(20))
+    deal_id: Mapped[str | None] = mapped_column(String(36))
+    challenge: Mapped[str] = mapped_column(String(100), unique=True)
+    created_at: Mapped[datetime] = created_column()
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 class Photo(Base):
     __tablename__ = "photos"
     id: Mapped[str] = id_column()
