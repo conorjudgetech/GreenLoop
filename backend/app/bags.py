@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import payments, steps
+from app import ai, payments, steps
 from app.auth import current_business, optional_business
 from app.config import settings
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
@@ -30,6 +30,16 @@ BAG_KEYS = (
     "photo_url",
     "status",
 )
+
+
+# See also: https://docs.python.org/3/library/zoneinfo.html#using-zoneinfo
+def bag_times(now: datetime | None = None, days_ago: int = 0) -> tuple[datetime, datetime]:
+    local = (now or utcnow()).astimezone(ai.DUBLIN) - timedelta(days=days_ago)
+    start = local.replace(hour=17, minute=30, second=0, microsecond=0)
+    end = start.replace(hour=18, minute=0)
+    if days_ago == 0 and end <= local:
+        start, end = start + timedelta(days=1), end + timedelta(days=1)
+    return start, end
 
 
 def lock_bag(db: Session, bag_id: str) -> None:

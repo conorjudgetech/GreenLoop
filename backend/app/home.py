@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app import bags
+from app import bags, signals
 from app.auth import current_business
-from app.db import as_dict, get_db, utcnow
+from app.db import get_db, utcnow
 from app.deals import amount, deal_out, expire_old, ready_for_handover
 from app.models import (
     OPEN_DEAL,
@@ -71,7 +71,10 @@ def today(business: Business = Depends(current_business), db: Session = Depends(
         "in_progress": moving,
         "listings": listing_rows(db, business, deals),
         "requests": request_rows(db, business, deals),
-        "suggestions": [as_dict(s) for s in db.scalars(found.order_by(Signal.created_at.desc()))],
+        "suggestions": [
+            signals.suggestion_out(db, s)
+            for s in db.scalars(found.order_by(Signal.created_at.desc()))
+        ],
         "start": start_for(db, business, deals),
     }
 

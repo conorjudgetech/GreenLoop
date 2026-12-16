@@ -349,3 +349,37 @@ def test_an_owner_cannot_remove_another_owners_bin(client, signup):
 def test_a_reading_with_no_key_at_all_is_refused(client, signup, device_key):
     r = client.post("/api/devices/readings", json={"business_id": signup().id, "weight_kg": 30})
     assert r.status_code == 401
+
+
+def croissants(client, aine):
+    connect(client, aine)
+    sync(client, aine)
+    return next(s for s in suggestions(client, aine) if s["item"] == "Croissants")
+
+
+def test_croissants_left_at_close_are_offered_as_bags_of_two(client, signup):
+    offer = croissants(client, signup())["bag"]
+    assert (offer["title"], offer["quantity"]) == ("Croissant bag", 4)
+    assert (offer["price_cents"], offer["worth_cents"]) == (200, 600)
+    assert offer["collect_to"] > offer["collect_from"]
+
+
+def test_a_slow_seller_is_not_offered_as_bags(client, signup, monkeypatch):
+    monkeypatch.setattr(signals, "SIMULATED_SQUARE", SNAPSHOT)
+    aine = signup()
+    connect(client, aine)
+    sync(client, aine)
+    mugs = next(s for s in suggestions(client, aine) if s["item"] == "Mugs")
+    assert mugs["bag"] is None
+    assert client.post(f"/api/signals/{mugs['id']}/bag", headers=aine.h).status_code == 409
+
+
+def test_approving_the_bags_opens_them_to_the_public_and_clears_the_card(client, signup):
+    aine = signup()
+    found = croissants(client, aine)
+    r = client.post(f"/api/signals/{found['id']}/bag", headers=aine.h)
+    assert r.status_code == 201 and r.json()["quantity"] == 4
+    [bag] = client.get("/api/public/bags").json()
+    assert (bag["title"], bag["left"], bag["open"]) == ("Croissant bag", 4, True)
+    assert all(s["id"] != found["id"] for s in suggestions(client, aine))
+    assert client.post(f"/api/signals/{found['id']}/bag", headers=aine.h).status_code == 409

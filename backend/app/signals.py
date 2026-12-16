@@ -12,13 +12,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app import ai, auth
+from app import ai, auth, bags
 from app.agents import after_publish
 from app.auth import current_business, digest
 from app.config import settings
 from app.db import ApiError, SessionLocal, as_dict, get_db, get_or_404, require, utcnow
 from app.listings import listing_out, make_drafts
-from app.models import Business, Connection, Listing, Signal
+from app.models import Bag, Business, Connection, Listing, Signal
 
 router = APIRouter()
 SCOPES = "ITEMS_READ INVENTORY_READ ORDERS_READ MERCHANT_PROFILE_READ"
@@ -28,6 +28,9 @@ SLOW_DAYS = 30
 PERISHABLE = ("bakery", "bread", "pastr", "cake", "food", "sandwich", "dairy", "fresh")
 MAX_PAGES = 20
 WATCH_SECONDS = 60
+BAG_ITEMS = 2
+BAG_PRICE_CENTS = 200
+BAG_WORTH_CENTS = 600
 log = logging.getLogger("greenloop.signals")
 
 SIMULATED_SQUARE = {
@@ -274,6 +277,43 @@ def list_signal(
 ):
     drafts = draft_signal(db, business, own_signal(db, signal_id, business))
     return {"drafts": [listing_out(draft) for draft in drafts]}
+
+
+def bag_photo(db: Session, business_id: str, title: str) -> str | None:
+    query = select(Bag.photo_url).where(Bag.business_id == business_id, Bag.title == title)
+    return db.scalar(query.order_by(Bag.created_at.desc()).limit(1))
+
+
+def bag_offer(db: Session, signal: Signal, now: datetime | None = None) -> dict | None:
+    if signal.source != "square" or signal.reason != "left_at_close":
+        return None
+    start, end = bags.bag_times(now)
+    title = f"{signal.item.removesuffix('s')} bag"
+    return {"title": title, "quantity": -(-signal.quantity // BAG_ITEMS),
+            "price_cents": BAG_PRICE_CENTS, "worth_cents": BAG_WORTH_CENTS,
+            "collect_from": start.isoformat(), "collect_to": end.isoformat(),
+            "photo_url": bag_photo(db, signal.business_id, title)}
+
+
+def suggestion_out(db: Session, signal: Signal) -> dict:
+    return as_dict(signal) | {"bag": bag_offer(db, signal)}
+
+
+@router.post("/signals/{signal_id}/bag", status_code=201)
+def bag_signal(
+    signal_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
+):
+    signal = own_signal(db, signal_id, business)
+    offer = bag_offer(db, signal)
+    require(offer is not None, 409, "not_for_bags", "Only food left at closing goes in bags.")
+    bag = Bag(business_id=business.id, **offer | {
+        "collect_from": datetime.fromisoformat(offer["collect_from"]),
+        "collect_to": datetime.fromisoformat(offer["collect_to"]),
+    })
+    signal.status = "listed"
+    db.add(bag)
+    db.commit()
+    return bags.own_bag_out(db, bag)
 
 
 class Reading(BaseModel):
