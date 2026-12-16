@@ -1,5 +1,7 @@
 import pytest
 
+from app.models import Deal, Want
+
 
 def today(client, party):
     return client.get("/api/today", headers=party.h).json()
@@ -138,3 +140,37 @@ def test_bags_collected_by_the_public_are_one_sale_a_bag(client, signup):
         0.4,
     )
     assert body["partners"][0]["kind"] == "public" and body["euro_reclaimed_cents"] == 400
+
+
+def test_today_puts_a_deal_waiting_on_the_other_side_in_progress(client, agreed):
+    aine, _, deal_id = agreed
+    client.post(f"/api/deals/{deal_id}/approve", headers=aine.h)
+    [row] = today(client, aine)["in_progress"]
+    assert row["deal_id"] == deal_id and row["step"] == 3
+    assert row["waiting"] == "Waiting for Liberties Candle Co" and row["selling"]
+
+
+def test_today_lists_your_own_listings_and_requests(client, signup, listing):
+    aine = signup()
+    item = listing(aine, "4 chairs")["listing"]
+    wanted = {"text": "pallets", "category": "packaging_containers", "max_price_cents": 300}
+    want = client.post("/api/wants", json=wanted, headers=aine.h).json()
+    body = today(client, aine)
+    [row] = body["listings"]
+    assert (row["listing_id"], row["step"], row["status"]) == (item["id"], 1, "Listed")
+    [asked] = body["requests"]
+    assert (asked["want_id"], asked["text"], asked["max_price_cents"]) == (
+        want["id"],
+        "pallets",
+        300,
+    )
+
+
+def test_a_request_says_it_is_matched_while_a_deal_for_it_is_open(client, db, agreed):
+    _, candles, deal_id = agreed
+    want = db.get(Deal, deal_id).want_id
+    db.get(Want, want).met_at = None
+    db.commit()
+    assert [row["matched"] for row in today(client, candles)["requests"]] == [True]
+    client.post(f"/api/deals/{deal_id}/cancel", headers=candles.h)
+    assert [row["matched"] for row in today(client, candles)["requests"]] == [False]

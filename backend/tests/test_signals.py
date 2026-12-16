@@ -186,6 +186,14 @@ def test_a_light_bin_reading_suggests_nothing(client, signup, device_key):
     assert suggestions(client, aine) == []
 
 
+def test_a_waiting_suggestion_counts_among_what_needs_the_owner(client, signup, device_key):
+    aine = signup()
+    body = {"business_id": aine.id, "weight_kg": 24.4}
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    said = client.post("/api/say", json={"text": "What needs me?"}, headers=aine.h).json()
+    assert said["text"].startswith("Needs you: 1.")
+
+
 GROUNDS = {"weight_kg": 2.1, "item": "Spent coffee grounds"}
 
 

@@ -3,6 +3,7 @@ import pytest
 from app import ai
 from app.deals import available
 from app.models import Listing
+from app.say import WHAT
 
 BOARDS = "My serving boards are worn out. Find me eight, up to €9 each."
 
@@ -154,3 +155,58 @@ def test_a_request_for_something_free_suggests_no_limit(client, signup):
         "/api/say", json={"text": "Need spent coffee grounds, free"}, headers=signup().h
     ).json()["draft"]
     assert (draft["limit_cents"], draft["suggested"]) == (0, False)
+
+
+@pytest.mark.parametrize(
+    "text", ["What is waiting on me?", "What needs me?", "Does anything need my approval?"]
+)
+def test_a_question_is_answered_from_the_account_and_nothing_is_saved(
+    client, signup, listing, text
+):
+    aine = signup()
+    listing(aine, "4 chairs")
+    said = client.post("/api/say", json={"text": text}, headers=aine.h).json()
+    assert said["kind"] == "reply" and said["text"].startswith("Needs you: 0.")
+    assert "Your listings: 1." in said["text"]
+    assert client.get("/api/wants", headers=aine.h).json() == []
+
+
+def test_words_that_name_nothing_get_a_question_back_not_a_request(client, signup, monkeypatch):
+    aine = signup()
+    monkeypatch.setattr(ai, "said", lambda text: "request")
+    monkeypatch.setattr(
+        ai, "want_from", lambda text: (ai.Wanted(text="unspecified item", category="other"), "m")
+    )
+    said = client.post(
+        "/api/say", json={"text": "I'd like to book an order"}, headers=aine.h
+    ).json()
+    assert said == {"kind": "reply", "text": WHAT}
+    assert client.get("/api/wants", headers=aine.h).json() == []
+
+
+def test_anything_else_gets_one_line_on_what_the_agent_does(client, signup, monkeypatch):
+    aine = signup()
+    monkeypatch.setattr(ai, "said", lambda text: "other")
+    said = client.post(
+        "/api/say", json={"text": "What's the sustainability news today?"}, headers=aine.h
+    ).json()
+    assert said["kind"] == "reply" and said["text"].startswith(
+        "I can list what you have, find what you need"
+    )
+
+
+def test_a_live_answer_sees_only_the_accounts_own_facts(client, signup, listing, monkeypatch):
+    aine = signup()
+    listing(aine, "4 chairs")
+    seen = {}
+
+    def ask(prompt, schema, image=None, order=""):
+        seen["prompt"] = prompt
+        return ai.Reply(text="You have one listing up."), "m"
+
+    monkeypatch.setattr(ai, "live", lambda: True)
+    monkeypatch.setattr(ai, "said", lambda text: "question")
+    monkeypatch.setattr(ai, "ask", ask)
+    said = client.post("/api/say", json={"text": "How many listings?"}, headers=aine.h).json()
+    assert said == {"kind": "reply", "text": "You have one listing up."}
+    assert '"listings": ["Chairs (listed)"]' in seen["prompt"]

@@ -2,19 +2,22 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import bags
 from app.auth import current_business
 from app.db import as_dict, get_db, utcnow
-from app.deals import deal_out, expire_old
+from app.deals import amount, deal_out, expire_old, ready_for_handover
 from app.models import (
+    OPEN_DEAL,
     Bag,
     BagOrder,
     Business,
     Deal,
+    Listing,
     Signal,
+    Want,
 )
 
 router = APIRouter()
@@ -50,13 +53,106 @@ def today(business: Business = Depends(current_business), db: Session = Depends(
     cards = [deal_out(deal, business) for deal in deals]
     found = select(Signal).where(Signal.business_id == business.id, Signal.status == "new")
     mine = select(BagOrder).where(BagOrder.status.in_(("paid", "collected")))
+    moving = [
+        progress_row(deal, business)
+        for deal, card in zip(deals, cards, strict=True)
+        if not card["needs_you"]
+        and deal.status in OPEN_DEAL
+        and not (deal.pickup_at and ready_for_handover(deal))
+    ]
     return {
         "orders": [
             bags.order_out(db, order)
             for order in db.scalars(mine.order_by(BagOrder.created_at.desc()))
         ],
         "needs_you": [card for card in cards if card["needs_you"]],
+        "in_progress": moving,
+        "listings": listing_rows(db, business, deals),
+        "requests": request_rows(db, business, deals),
         "suggestions": [as_dict(s) for s in db.scalars(found.order_by(Signal.created_at.desc()))],
+        "start": start_for(db, business, deals),
+    }
+
+
+def progress_row(deal: Deal, business: Business) -> dict:
+    selling = deal.seller_id == business.id
+    other = deal.buyer if selling else deal.seller
+    if deal.status == "agreed":
+        step, waiting = 3, f"Waiting for {other.name}"
+    elif deal.status == "approved" and deal.price_cents:
+        step, waiting = 4, "Waiting for payment"
+    else:
+        step, waiting = 4, "Collection to agree"
+    return {
+        "deal_id": deal.id,
+        "title": amount(deal.quantity, deal.listing),
+        "other": other.name,
+        "selling": selling,
+        "step": step,
+        "waiting": waiting,
+        "price_cents": deal.price_cents,
+        "photo_url": deal.listing.photo_url,
+    }
+
+
+def listing_rows(db: Session, business: Business, deals: list[Deal]) -> list[dict]:
+    talked_about = {deal.listing_id for deal in deals}
+    mine = select(Listing).where(
+        Listing.seller_id == business.id, Listing.status.in_(("live", "agreed"))
+    )
+    rows = []
+    for listing in db.scalars(mine.order_by(Listing.published_at.desc())):
+        if listing.status == "agreed":
+            step, status = 3, "Agreed"
+        elif listing.id in talked_about:
+            step, status = 2, "Matched"
+        else:
+            step, status = 1, "Listed"
+        rows.append(
+            {
+                "listing_id": listing.id,
+                "title": listing.title,
+                "quantity": listing.quantity,
+                "unit": listing.unit,
+                "price_cents": listing.price_cents,
+                "photo_url": listing.photo_url,
+                "category": listing.category,
+                "step": step,
+                "status": status,
+                "at": (listing.published_at or listing.created_at).isoformat(),
+            }
+        )
+    return rows
+
+
+def request_rows(db: Session, business: Business, deals: list[Deal]) -> list[dict]:
+    open_ones = select(Want).where(Want.business_id == business.id, Want.met_at.is_(None))
+    matched = {deal.want_id for deal in deals if deal.status in OPEN_DEAL}
+    return [
+        {
+            "want_id": want.id,
+            "text": want.text,
+            "category": want.category,
+            "quantity": want.quantity,
+            "max_price_cents": want.max_price_cents,
+            "matched": want.id in matched,
+            "at": want.created_at.isoformat(),
+        }
+        for want in db.scalars(open_ones.order_by(Want.created_at.desc()))
+    ]
+
+
+def start_for(db: Session, business: Business, deals: list[Deal]) -> dict:
+    listed = (
+        select(func.count())
+        .select_from(Listing)
+        .where(Listing.seller_id == business.id, Listing.published_at.is_not(None))
+    )
+    asked = select(func.count()).select_from(Want).where(Want.business_id == business.id)
+    return {
+        "show": not any(deal.status == "completed" for deal in deals),
+        "listed": db.scalar(listed) > 0,
+        "asked": db.scalar(asked) > 0,
     }
 
 

@@ -66,7 +66,12 @@ class Wanted(BaseModel):
 
 
 class Said(BaseModel):
-    kind: Literal["request", "listing"]
+    kind: Literal["request", "listing", "question", "other"]
+
+
+# See also: https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/structured-outputs#use-structured-outputs-with-chat-completions
+class Reply(BaseModel):
+    text: str = Field(min_length=1, max_length=400)
 
 
 class Move(BaseModel):
@@ -503,6 +508,24 @@ ASKED_PRICE = re.compile(
 FREE_PATTERN = re.compile(
     r"^free\b(?![\s-]*(?:range|of|from)\b)|(?:[,;.]\s*|\bfor\s+)free\b(?=\s*(?:$|[,;.!]|to\b))"
 )
+QUESTION_PATTERN = re.compile(r"\?$|^(?:what|how|when|where|why|who|which)\b")
+VAGUE = {
+    "a",
+    "an",
+    "some",
+    "any",
+    "item",
+    "items",
+    "thing",
+    "things",
+    "something",
+    "anything",
+    "stuff",
+    "unspecified",
+    "unknown",
+    "general",
+    "misc",
+}
 ASKING = (
     r"(?:find|needs?(?!\s+(?:me|my|you|your)\b)|looking for|look for|wanted|get me|source|buy"
     r"|searching for)"
@@ -517,14 +540,42 @@ ASKED_PATTERN = re.compile(
 def said(text: str) -> str:
     if live():
         prompt = (
-            "A business owner typed this into a surplus exchange. Is it a request for something "
-            "they want, or a listing of something they have to give away or sell?\n"
+            "A business owner typed this into GreenLoop, an exchange for surplus. Answer listing "
+            "if it describes something they have to give away or sell, request if it asks for "
+            "something they want to get, question if it asks about GreenLoop or their own deals, "
+            "listings, requests, collections or impact, and other for anything else, including "
+            "words that name no item.\n"
             f"{json.dumps(text)}"
         )
         answer, _ = ask(prompt, Said)
         if answer:
             return answer.kind
-    return "request" if REQUEST_PATTERN.search(text.lower()) else "listing"
+    lowered = text.lower().strip()
+    if REQUEST_PATTERN.search(lowered):
+        return "request"
+    return "question" if QUESTION_PATTERN.search(lowered) else "listing"
+
+
+def vague(name: str) -> bool:
+    words = set(re.findall(r"[a-z]+", name.lower()))
+    return not words or words <= VAGUE
+
+
+def answer(question: str, facts: dict) -> str:
+    if live():
+        prompt = (
+            "Answer the owner's question in one or two short sentences, using only these facts "
+            "about their GreenLoop account. If the facts do not answer it, say GreenLoop cannot "
+            f"tell from what it holds.\n\nFacts: {json.dumps(facts)}\n\n"
+            f"Question: {json.dumps(question)}"
+        )
+        reply, _ = ask(prompt, Reply)
+        if reply:
+            return reply.text
+    return (
+        f"Needs you: {len(facts['needs_you'])}. In progress: {len(facts['in_progress'])}. "
+        f"Your listings: {len(facts['listings'])}. Your requests: {len(facts['requests'])}."
+    )
 
 
 def cents_of(priced: re.Match) -> int:

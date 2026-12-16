@@ -3,13 +3,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import ai
+from app import ai, home
 from app.auth import current_business
-from app.db import get_db, require
+from app.db import ApiError, get_db, require
 from app.listings import listing_out, make_drafts
 from app.models import Business, Listing, apart_km
 
 router = APIRouter()
+WHAT = 'What do you have, or what do you need? A few words is enough, like "6 café chairs".'
+OUTSIDE = (
+    "I can list what you have, find what you need and answer questions about your GreenLoop. "
+    'Try "we have 10 kg of coffee grounds" or "find us 6 café chairs".'
+)
 
 
 class Sentence(BaseModel):
@@ -20,12 +25,35 @@ def read_words(
     db: Session, business: Business, text: str, source: str, origin_name: str = "", kind: str = ""
 ) -> tuple[ai.Wanted | None, list[Listing]]:
     kind = kind or ai.said(text)
+    require(kind in ("request", "listing"), 422, "not_an_item", WHAT)
     if kind == "request":
         wanted, _ = ai.want_from(text)
+        require(not ai.vague(wanted.text), 422, "too_vague", WHAT)
         return wanted, []
     items, model = ai.draft(text, None)
     require(bool(items), 422, "nothing_spotted", "Nothing to list was found. Try a few words.")
     return None, make_drafts(db, business, items, source, model, said=text, origin_name=origin_name)
+
+
+def facts_for(db: Session, business: Business) -> dict:
+    day = home.today(business=business, db=db)
+    month = home.impact(period="month", business=business, db=db)
+    return {
+        "business": business.name,
+        "needs_you": [
+            f"{c['listing']['title']} with {c['other']['name']}" for c in day["needs_you"]
+        ]
+        + [f"{s['item']} to list" for s in day["suggestions"]],
+        "in_progress": [f"{r['title']}, {r['waiting'].lower()}" for r in day["in_progress"]],
+        "listings": [f"{r['title']} ({r['status'].lower()})" for r in day["listings"]],
+        "requests": [r["text"] for r in day["requests"]],
+        "this_month": {
+            "handovers": month["completed"],
+            "kg_kept_from_waste": month["kg_diverted"],
+            "kg_co2e_avoided": month["kg_co2e_avoided"],
+            "euro": month["euro_reclaimed_cents"] / 100,
+        },
+    }
 
 
 def gave_price(text: str) -> bool:
@@ -72,7 +100,17 @@ def say(
     db: Session = Depends(get_db),
 ):
     text = body.text.strip()
-    wanted, drafts = read_words(db, business, text, "text")
+    kind = ai.said(text)
+    if kind == "question":
+        return {"kind": "reply", "text": ai.answer(text, facts_for(db, business))}
+    if kind == "other":
+        return {"kind": "reply", "text": OUTSIDE}
+    try:
+        wanted, drafts = read_words(db, business, text, "text", kind=kind)
+    except ApiError as unread:
+        if unread.code in ("not_an_item", "too_vague", "nothing_spotted"):
+            return {"kind": "reply", "text": WHAT}
+        raise
     if wanted:
         draft = request_draft(db, business, text, wanted)
         return {"kind": "request", "request": wanted.model_dump(), "draft": draft}
