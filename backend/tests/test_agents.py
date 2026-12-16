@@ -66,6 +66,12 @@ def events_of(db, deal_id):
     return list(db.scalars(query))
 
 
+def test_guard_blocks_a_buyer_taking_more_than_its_owner_asked_for():
+    rule, reason = check_move(make_talk(wanted=6), "buyer", move(price=3000))
+    assert (rule, reason) == ("quantity", "Blocked: Liberties Candle Co asked for 6, not 12.")
+    assert check_move(make_talk(wanted=6), "buyer", move(price=3000, quantity=6)) is None
+
+
 def test_guard_lets_a_buyer_offer_under_the_seller_floor():
     assert check_move(make_talk(), "buyer", move(price=4800)) is None
 

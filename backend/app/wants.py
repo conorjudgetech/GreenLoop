@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app import ai
 from app.auth import current_business
 from app.db import as_dict, get_db, get_or_404, require
-from app.models import Business, Category, Listing, Want, apart_km
+from app.models import Business, Category, Deal, Listing, Want, apart_km
 
 router = APIRouter()
 
@@ -33,6 +33,7 @@ def find_matches(db: Session, listing: Listing, limit: int = 3) -> list[Match]:
         .where(
             Want.business_id != seller.id,
             Want.category == listing.category,
+            Want.met_at.is_(None),
         )
     )
     distances = {}
@@ -59,14 +60,26 @@ def find_matches(db: Session, listing: Listing, limit: int = 3) -> list[Match]:
 class NewWant(BaseModel):
     text: str = Field(min_length=3, max_length=300)
     category: Category
+    quantity: int | None = Field(None, ge=1, le=100_000)
     max_price_cents: int = Field(0, ge=0, le=10_000_000)
 
 
 @router.get("/wants")
 def list_wants(business: Business = Depends(current_business), db: Session = Depends(get_db)):
-    mine = select(Want).where(Want.business_id == business.id)
+    mine = select(Want).where(Want.business_id == business.id, Want.met_at.is_(None))
     query = mine.order_by(Want.created_at.desc())
     return [as_dict(want) for want in db.scalars(query)]
+
+
+def save_want(db: Session, business: Business, body: NewWant) -> tuple[Want, Deal | None]:
+    from app.agents import after_want
+
+    want = Want(business_id=business.id, **body.model_dump())
+    db.add(want)
+    db.flush()
+    deal = after_want(db, want)
+    db.commit()
+    return want, deal
 
 
 @router.post("/wants", status_code=201)
@@ -75,10 +88,8 @@ def add_want(
     business: Business = Depends(current_business),
     db: Session = Depends(get_db),
 ):
-    want = Want(business_id=business.id, **body.model_dump())
-    db.add(want)
-    db.commit()
-    return as_dict(want)
+    want, deal = save_want(db, business, body)
+    return as_dict(want) | ({"deal_id": deal.id} if deal else {})
 
 
 @router.delete("/wants/{want_id}", status_code=204)

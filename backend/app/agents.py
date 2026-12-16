@@ -4,12 +4,13 @@ from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app import ai
 from app.ai import euro
 from app.auth import current_business
-from app.db import as_dict, get_db
+from app.db import as_dict, get_db, utcnow
 from app.deals import (
     add_event,
     amount,
@@ -19,7 +20,7 @@ from app.deals import (
     rule_for,
     spent_this_month,
 )
-from app.models import OPEN_DEAL, Business, Deal, Listing, Want
+from app.models import OPEN_DEAL, Business, Deal, Listing, Rules, Want
 from app.wants import Match, find_matches
 
 router = APIRouter()
@@ -82,6 +83,9 @@ def check_move(talk: Talk, side: str, move: ai.Move) -> tuple[str, str] | None:
     quantity, price = move.quantity, move.price_cents
     if not 1 <= quantity <= talk.available:
         return "quantity", f"Blocked: only {talk.available} available, not {quantity}."
+    wanted = talk.want.quantity
+    if wanted and quantity > wanted and (side == "buyer" or move.action == "accept"):
+        return "quantity", f"Blocked: {buyer.name} asked for {wanted}, not {quantity}."
     reach = min(seller.rules.max_distance_km, buyer.rules.max_distance_km)
     if talk.distance_km > reach:
         return "distance", f"Blocked: {talk.distance_km} km is further than {reach} km."
@@ -148,6 +152,7 @@ def agent_view(
         view["floor_cents_each"] = talk.floor(1)
     else:
         view["max_each_cents"] = talk.want.max_price_cents
+        view["wanted"] = talk.want.quantity
         view["budget_left_cents"] = talk.budget_left
     return view
 
@@ -225,6 +230,7 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
         listing_id=listing.id,
         seller_id=listing.seller_id,
         buyer_id=buyer.id,
+        want_id=match.want.id,
         mode="agent",
         quantity=quantity,
         price_cents=terms.price_cents if terms else 0,
@@ -251,6 +257,8 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
         return deal
     if quantity >= talk.available:
         listing.status = "agreed"
+    if match.want.quantity and quantity >= match.want.quantity:
+        match.want.met_at = utcnow()
     for owner in (listing.seller, buyer):
         rule = rule_for(deal, owner)
         if rule:
@@ -266,10 +274,23 @@ def could_agree(db: Session, listing: Listing, match: Match) -> bool:
     return match.want.max_price_cents >= floor_each and budget_left >= floor_each
 
 
+# See also: https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS
+def lock_rules(db: Session, buyers: list[Business]) -> None:
+    for buyer in sorted(buyers, key=lambda business: business.id):
+        same = (
+            update(Rules)
+            .where(Rules.business_id == buyer.id)
+            .values(floor_percent=Rules.floor_percent)
+        )
+        db.execute(same)
+        db.refresh(buyer.rules)
+
+
 def after_publish(db: Session, listing: Listing) -> list[Deal]:
     agreed = []
     matches = find_matches(db, listing)
     lock_listing(db, listing.id)
+    lock_rules(db, [match.business for match in matches])
     for match in matches:
         if available(db, listing) <= 0:
             break
@@ -278,6 +299,26 @@ def after_publish(db: Session, listing: Listing) -> list[Deal]:
             if deal.status in OPEN_DEAL:
                 agreed.append(deal)
     return agreed
+
+
+def after_want(db: Session, want: Want) -> Deal | None:
+    query = select(Listing).where(Listing.status == "live", Listing.seller_id != want.business_id)
+    found = []
+    for listing in db.scalars(query):
+        found += [(listing, m) for m in find_matches(db, listing) if m.want.id == want.id]
+    found.sort(key=lambda pair: (-pair[1].score, pair[1].distance_km))
+    for listing_id in sorted(listing.id for listing, _ in found):
+        lock_listing(db, listing_id)
+    if found:
+        lock_rules(db, [want.business])
+    for listing, match in found:
+        db.refresh(listing)
+        still_live = listing.status == "live" and available(db, listing) > 0
+        if still_live and could_agree(db, listing, match):
+            deal = run_talk(db, listing, match)
+            if deal.status in OPEN_DEAL:
+                return deal
+    return None
 
 
 class RulesIn(BaseModel):

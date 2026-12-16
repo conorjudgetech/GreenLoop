@@ -124,7 +124,9 @@ class Want(Base):
     business_id: Mapped[str] = fk("businesses.id")
     text: Mapped[str] = mapped_column(String(300))
     category: Mapped[str] = mapped_column(String(40))
+    quantity: Mapped[int | None] = mapped_column(Integer)
     max_price_cents: Mapped[int] = mapped_column(Integer, default=0)
+    met_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = created_column()
     business: Mapped[Business] = relationship(lazy="joined")
 
@@ -135,6 +137,7 @@ class Deal(Base):
     listing_id: Mapped[str] = fk("listings.id")
     seller_id: Mapped[str] = fk("businesses.id")
     buyer_id: Mapped[str] = fk("businesses.id")
+    want_id: Mapped[str | None] = mapped_column(String(36), index=True)
     quantity: Mapped[int] = mapped_column(Integer)
     price_cents: Mapped[int] = mapped_column(Integer)
     weight_kg: Mapped[float] = mapped_column(Float, default=0)

@@ -65,6 +65,9 @@ ONE_STEP_TOO_GENEROUS = {
         talk, budget_left=talk.buyer.rules.monthly_budget_cents
     ),
     "one more than is available": lambda talk: replace(talk, available=talk.available + 1),
+    "one more than was asked for": lambda talk: wanting(
+        talk, quantity=talk.want.quantity and talk.want.quantity + 1
+    ),
     "a quarter of a kilometre further": lambda talk: replace(
         talk, distance_km=talk.distance_km - 0.25
     ),

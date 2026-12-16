@@ -1,3 +1,4 @@
+from app import agents, ai
 from app.models import Listing
 from app.wants import find_matches
 
@@ -74,3 +75,73 @@ def test_match_keeps_the_top_three_one_per_business(db, signup, want, listing):
         want(buyer, "keep cups")
     found = matches_for(db, listing(aine, publish=False)["id"])
     assert len(found) == 3 and len({m.business.id for m in found}) == 3
+
+
+BOARDS = {"text": "serving boards for the café", "category": "furniture_equipment"}
+
+
+def test_a_new_want_is_matched_with_what_is_already_listed(client, signup, listing):
+    workshop = signup("Liberties Furniture Workshop", "The Liberties")
+    listing(workshop, "8 serving boards (seconds)")
+    aine = signup(monthly_budget_cents=10000)
+    body = {**BOARDS, "max_price_cents": 900}
+    made = client.post("/api/wants", json=body, headers=aine.h).json()
+    deal = client.get(f"/api/deals/{made['deal_id']}", headers=aine.h).json()
+    assert (deal["price_cents"], deal["status"]) == (7200, "agreed")
+
+
+def test_a_new_want_under_the_seller_floor_starts_no_talks(client, signup, listing):
+    workshop = signup("Liberties Furniture Workshop", "The Liberties")
+    listing(workshop, "8 serving boards (seconds)")
+    aine = signup(monthly_budget_cents=10000)
+    body = {**BOARDS, "max_price_cents": 500}
+    assert "deal_id" not in client.post("/api/wants", json=body, headers=aine.h).json()
+
+
+def test_a_counted_request_is_met_once_and_then_closed(client, signup, listing):
+    workshop = signup("Liberties Furniture Workshop", "The Liberties")
+    listing(workshop, "8 serving boards (seconds)")
+    aine = signup(monthly_budget_cents=20000)
+    body = {**BOARDS, "quantity": 8, "max_price_cents": 900}
+    assert "deal_id" in client.post("/api/wants", json=body, headers=aine.h).json()
+    assert client.get("/api/wants", headers=aine.h).json() == []
+    assert listing(workshop, "8 serving boards (seconds)")["deals"] == []
+
+
+def test_a_request_is_open_again_when_its_deal_is_declined(client, signup, listing):
+    workshop = signup("Liberties Furniture Workshop", "The Liberties")
+    listing(workshop, "8 serving boards (seconds)")
+    aine = signup(monthly_budget_cents=20000)
+    body = {**BOARDS, "quantity": 8, "max_price_cents": 900}
+    deal_id = client.post("/api/wants", json=body, headers=aine.h).json()["deal_id"]
+    assert client.post(f"/api/deals/{deal_id}/cancel", headers=aine.h).is_success
+    [want] = client.get("/api/wants", headers=aine.h).json()
+    assert (want["text"], want["quantity"], want["met_at"]) == (BOARDS["text"], 8, None)
+
+
+def test_a_request_with_no_count_stays_open_after_a_match(client, signup, listing):
+    workshop = signup("Liberties Furniture Workshop", "The Liberties")
+    listing(workshop, "8 serving boards (seconds)")
+    aine = signup(monthly_budget_cents=20000)
+    made = client.post("/api/wants", json={**BOARDS, "max_price_cents": 900}, headers=aine.h).json()
+    assert "deal_id" in made
+    assert [w["id"] for w in client.get("/api/wants", headers=aine.h).json()] == [made["id"]]
+
+
+def test_a_new_request_locks_every_listing_it_may_take_in_one_order_before_any_talk(
+    client, signup, listing, monkeypatch
+):
+    for name in ("Liberties Furniture Workshop", "Ringsend Upholstery"):
+        listing(signup(name, "The Liberties"), "8 serving boards (seconds)")
+    aine = signup(monthly_budget_cents=10000)
+    steps = []
+    lock, talk = agents.lock_listing, agents.run_talk
+    monkeypatch.setattr(
+        agents,
+        "lock_listing",
+        lambda db, listing_id: steps.append(listing_id) or lock(db, listing_id),
+    )
+    monkeypatch.setattr(agents, "run_talk", lambda *args: steps.append("talk") or talk(*args))
+    monkeypatch.setattr(ai, "agent_move", lambda view: ai.Move(action="walk_away"))
+    client.post("/api/wants", json={**BOARDS, "max_price_cents": 900}, headers=aine.h)
+    assert steps[2:] == ["talk", "talk"] and steps[:2] == sorted(steps[:2])

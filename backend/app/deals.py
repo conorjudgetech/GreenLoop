@@ -17,6 +17,7 @@ from app.models import (
     Deal,
     DealEvent,
     Listing,
+    Want,
     apart_km,
     handovers,
 )
@@ -128,6 +129,12 @@ def reopen(listing: Listing) -> None:
         listing.status = "live"
 
 
+def reopen_want(db: Session, deal: Deal) -> None:
+    want = db.get(Want, deal.want_id) if deal.want_id else None
+    if want:
+        want.met_at = None
+
+
 # See also: https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS
 def lock_listing(db: Session, listing_id: str) -> None:
     db.execute(update(Listing).where(Listing.id == listing_id).values(status=Listing.status))
@@ -144,6 +151,7 @@ def cancel_deal(db: Session, deal: Deal, by: Business, reason: str) -> None:
     actor = "seller" if by.id == deal.seller_id else "buyer"
     add_event(db, deal, actor, "cancelled", f"Cancelled by {by.name}. {reason}".strip())
     reopen(deal.listing)
+    reopen_want(db, deal)
 
 
 def expire_old(db: Session) -> None:
@@ -166,6 +174,7 @@ def expire_old(db: Session) -> None:
         deal.status = "expired"
         add_event(db, deal, "system", "expired", f"Expired: not {missed} within 48 hours.")
         reopen(deal.listing)
+        reopen_want(db, deal)
     db.commit()
 
 
