@@ -24,6 +24,7 @@ from app.models import (
 
 router = APIRouter()
 APPROVAL_WINDOW = timedelta(hours=48)
+COLLECTION_WINDOW = timedelta(hours=48)
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling
 MAX_WRONG_SCANS = 5
 wrong_scans: dict[str, int] = {}
@@ -154,13 +155,22 @@ def cancel_deal(db: Session, deal: Deal, by: Business, reason: str) -> None:
     reopen_want(db, deal)
 
 
+# See also: https://docs.stripe.com/payments/place-a-hold-on-a-payment-method
+def release_uncollected(db: Session, deal: Deal) -> None:
+    deal.status = "cancelled"
+    add_event(db, deal, "system", "cancelled", "Cancelled: not collected within 48 hours.")
+    reopen(deal.listing)
+    reopen_want(db, deal)
+
+
 def expire_old(db: Session) -> None:
     now = utcnow()
     waiting = Deal.created_at < now - APPROVAL_WINDOW
     unapproved = and_(Deal.status == "agreed", waiting)
     unpaid = and_(Deal.status == "approved", Deal.price_cents > 0, waiting)
+    collect_by = func.coalesce(Deal.pickup_at, Deal.created_at)
     ready = or_(Deal.status == "paid", and_(Deal.status == "approved", Deal.price_cents == 0))
-    uncollected = and_(ready)
+    uncollected = and_(ready, collect_by < now - COLLECTION_WINDOW)
     overdue = select(Deal).where(or_(unapproved, unpaid, uncollected)).order_by(Deal.id)
     late = [(deal, deal.status) for deal in db.scalars(overdue)]
     for deal, _ in late:
@@ -169,6 +179,7 @@ def expire_old(db: Session) -> None:
         if deal.status != status:
             continue
         if status == "paid" or deal.price_cents == 0:
+            release_uncollected(db, deal)
             continue
         missed = "approved" if status == "agreed" else "paid"
         deal.status = "expired"

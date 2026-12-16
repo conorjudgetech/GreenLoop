@@ -1,7 +1,9 @@
 from datetime import timedelta
 
+from sqlalchemy import select
+
 from app.db import utcnow
-from app.models import Deal, Listing
+from app.models import Deal, Listing, Want
 
 
 def act(client, party, deal_id, action, **body):
@@ -162,6 +164,69 @@ def test_an_unapproved_deal_expires_after_48_hours(client, db, agreed):
 def test_a_deal_inside_48_hours_does_not_expire(client, agreed):
     aine, _, deal_id = agreed
     assert detail(client, aine, deal_id)["status"] == "agreed"
+
+
+def held_deal(client, db, agreed, hours_past):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    deal = db.get(Deal, deal_id)
+    deal.pickup_at = utcnow() - timedelta(hours=hours_past)
+    db.commit()
+    return deal
+
+
+def test_a_held_deal_not_collected_48_hours_after_collection_is_released(client, db, agreed):
+    aine, candles, deal_id = agreed
+    deal = held_deal(client, db, agreed, 49)
+    body = detail(client, aine, deal_id)
+    assert body["status"] == "cancelled" and body["events"][-1]["kind"] == "cancelled"
+    assert client.get(f"/api/listings/{deal.listing_id}", headers=aine.h).json()["status"] == "live"
+    assert detail(client, candles, deal_id)["status"] == "cancelled"
+
+
+def test_a_released_hold_opens_the_request_again(client, db, agreed):
+    aine, candles, deal_id = agreed
+    deal = held_deal(client, db, agreed, 49)
+    want = db.scalar(select(Want).where(Want.business_id == candles.id))
+    deal.want_id, want.met_at = want.id, utcnow()
+    db.commit()
+    assert client.get("/api/wants", headers=candles.h).json() == []
+    detail(client, aine, deal_id)
+    assert [w["id"] for w in client.get("/api/wants", headers=candles.h).json()] == [want.id]
+
+
+def test_a_held_deal_inside_48_hours_of_collection_stays_held(client, db, agreed):
+    aine, _, deal_id = agreed
+    held_deal(client, db, agreed, 47)
+    assert detail(client, aine, deal_id)["status"] == "paid"
+
+
+def test_a_held_deal_with_no_collection_time_counts_from_when_it_was_made(client, db, agreed):
+    aine, _, deal_id = agreed
+    deal = held_deal(client, db, agreed, 0)
+    deal.pickup_at, deal.created_at = None, utcnow() - timedelta(hours=49)
+    db.commit()
+    assert detail(client, aine, deal_id)["status"] == "cancelled"
+
+
+def test_a_free_deal_not_collected_48_hours_after_collection_is_cancelled(
+    client, db, signup, listing
+):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    item = listing(aine, "10 hessian coffee sacks", price_cents=0)["listing"]
+    made = client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=upholstery.h).json()
+    act(client, aine, made["id"], "approve")
+    deal = db.get(Deal, made["id"])
+    db.refresh(deal)
+    assert deal.status == "approved" and deal.price_cents == 0
+    deal.pickup_at = utcnow() - timedelta(hours=47)
+    db.commit()
+    assert detail(client, aine, deal.id)["status"] == "approved"
+    deal.pickup_at = utcnow() - timedelta(hours=49)
+    db.commit()
+    body = detail(client, aine, deal.id)
+    assert body["status"] == "cancelled"
+    assert client.get(f"/api/listings/{item['id']}", headers=aine.h).json()["status"] == "live"
 
 
 def test_reserving_takes_the_listing_at_its_price(client, signup, listing):
