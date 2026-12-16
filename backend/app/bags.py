@@ -11,7 +11,7 @@ from app import ai, payments, steps
 from app.auth import current_business, optional_business
 from app.config import settings
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
-from app.models import Bag, BagOrder, Business
+from app.models import Bag, BagOrder, Business, apart_km
 
 router = APIRouter()
 # Source: https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-expires_at
@@ -72,6 +72,8 @@ def is_open(bag: Bag) -> bool:
 
 def public_bag(db: Session, bag: Bag, viewer: Business | None = None) -> dict:
     out = {key: value for key, value in as_dict(bag).items() if key in BAG_KEYS}
+    # See also: https://en.wikipedia.org/wiki/Haversine_formula
+    out["distance_km"] = apart_km(viewer, bag.business) if viewer else None
     out["left"] = max(0, bag.quantity - taken(db, bag))
     out["open"] = is_open(bag)
     out["mine"] = bool(viewer and viewer.id == bag.business_id)

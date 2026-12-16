@@ -177,6 +177,17 @@ def test_a_business_lists_only_its_own_bags_with_reserved_and_left(client, signu
     assert (mine["id"], mine["reserved"], mine["left"]) == (made["id"], 1, 2)
 
 
+def test_a_signed_in_viewer_sees_how_far_away_each_bag_is(client, signup, bag):
+    _, made = bag(signup("Oxlip Bakery", "Temple Bar"))
+    viewer = signup("Tern Roasters", "Temple Bar")
+    [mine] = client.get("/api/public/bags", headers=viewer.h).json()
+    assert mine["distance_km"] == 0
+    [theirs] = client.get("/api/public/bags").json()
+    assert theirs["distance_km"] is None
+    one = client.get(f"/api/public/bags/{made['id']}", headers=viewer.h).json()
+    assert one["distance_km"] == 0
+
+
 def test_a_bag_whose_window_has_ended_leaves_the_public_list(client, db, bag):
     _, made = bag()
     stored = db.get(Bag, made["id"])
