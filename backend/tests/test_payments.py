@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import timedelta
 from types import SimpleNamespace as NS
 
 import pytest
@@ -9,6 +10,7 @@ import stripe
 
 from app import payments
 from app.config import settings
+from app.db import utcnow
 from app.models import Business, Deal
 
 SECRET = "whsec_test_secret"
@@ -246,6 +248,14 @@ def test_finishing_a_card_does_not_exist_with_simulated_payments(client, signup)
     assert r.status_code == 404
 
 
+def test_a_buyer_with_a_simulated_card_is_held_at_once(client, agreed):
+    aine, candles, deal_id = agreed
+    client.post("/api/card/start", headers=candles.h)
+    body = approve_both(client, aine, candles, deal_id)
+    assert "checkout_url" not in body
+    assert body["deal"]["status"] == "paid" and body["deal"]["payment_ref"].startswith("sim_")
+
+
 def test_adding_a_card_opens_a_setup_checkout_for_a_new_customer(client, db, signup, stripe_mode):
     aine = signup()
     r = client.post("/api/card/start", headers=aine.h)
@@ -321,8 +331,114 @@ def test_removing_a_stripe_card_detaches_it(client, signup, stripe_mode):
     assert card_of(client, aine) == (None, None)
 
 
+def test_a_buyer_with_a_saved_card_is_held_at_once_without_checkout(
+    client, db, agreed, stripe_mode
+):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    body = approve_both(client, aine, candles, deal_id)
+    assert "checkout_url" not in body and stripe_mode["checkout"]["mode"] == "setup"
+    assert (body["deal"]["status"], body["deal"]["payment_ref"]) == ("paid", "pi_card")
+    sent = stripe_mode["hold"]
+    assert (sent["amount"], sent["currency"], sent["capture_method"]) == (5400, "eur", "manual")
+    assert (sent["customer"], sent["payment_method"]) == ("cus_123", "pm_card")
+    assert sent["off_session"] is True and sent["confirm"] is True
+    assert sent["metadata"] == {"deal_id": deal_id} and "transfer_data" not in sent
+    assert db.get(Deal, deal_id).pass_code
+
+
+def test_a_hold_on_a_saved_card_goes_to_a_seller_with_payouts(client, db, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    seller = db.get(Business, aine.id)
+    seller.stripe_account_id, seller.payouts_ready = "acct_123", True
+    db.commit()
+    add_card(client, candles)
+    approve_both(client, aine, candles, deal_id)
+    assert stripe_mode["hold"]["transfer_data"] == {"destination": "acct_123"}
+
+
+def test_handover_captures_a_hold_on_a_saved_card(client, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    approve_both(client, aine, candles, deal_id)
+    code = client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).json()["code"]
+    client.post(f"/api/deals/{deal_id}/scan", json={"code": code}, headers=aine.h)
+    assert stripe_mode["capture"] == ("pi_card",)
+
+
 def handed_over(client, aine, candles, deal_id):
     code = client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).json()["code"]
     client.post(f"/api/deals/{deal_id}/scan", json={"code": code}, headers=aine.h)
     deal = client.get(f"/api/deals/{deal_id}", headers=aine.h).json()
     return [e["text"] for e in deal["events"] if e["kind"] == "handed_over"]
+
+
+def test_the_record_names_a_seller_with_payouts_as_paid(
+    client, db, agreed, stripe_mode, monkeypatch
+):
+    aine, candles, deal_id = agreed
+    seller = db.get(Business, aine.id)
+    seller.stripe_account_id, seller.payouts_ready = "acct_123", True
+    db.commit()
+    add_card(client, candles)
+    approve_both(client, aine, candles, deal_id)
+    sent_on = NS(transfer_data=NS(destination="acct_123"))
+    monkeypatch.setattr(stripe.PaymentIntent, "capture", lambda ref: sent_on)
+    assert handed_over(client, aine, candles, deal_id) == [
+        "Handed over and scanned. €54.00 paid to Áine's Café."
+    ]
+
+
+def declined(*args, **kwargs):
+    raise stripe.CardError("Your card was declined.", None, "card_declined")
+
+
+def test_a_declined_card_keeps_the_approval_and_falls_back_to_checkout(
+    client, agreed, stripe_mode, monkeypatch
+):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    monkeypatch.setattr(stripe.PaymentIntent, "create", declined)
+    body = approve_both(client, aine, candles, deal_id)
+    assert body["checkout_url"] == "https://checkout.stripe.test/s"
+    assert body["deal"]["status"] == "approved" and body["deal"]["buyer_approved_at"]
+    assert body["deal"]["payment_ref"] is None
+
+
+def test_a_buyer_can_approve_again_after_a_declined_card(client, agreed, stripe_mode, monkeypatch):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    monkeypatch.setattr(stripe.PaymentIntent, "create", declined)
+    approve_both(client, aine, candles, deal_id)
+    monkeypatch.setattr(
+        stripe.PaymentIntent,
+        "create",
+        lambda **kwargs: {"id": "pi_again", "status": "requires_capture"},
+    )
+    body = client.post(f"/api/deals/{deal_id}/approve", headers=candles.h).json()
+    assert (body["deal"]["status"], body["deal"]["payment_ref"]) == ("paid", "pi_again")
+
+
+def test_a_card_that_asks_for_authentication_is_not_held(client, agreed, stripe_mode, monkeypatch):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    monkeypatch.setattr(
+        stripe.PaymentIntent,
+        "create",
+        lambda **kwargs: {"id": "pi_auth", "status": "requires_action"},
+    )
+    body = approve_both(client, aine, candles, deal_id)
+    assert body["deal"]["status"] == "approved" and "checkout_url" in body
+    assert stripe_mode["cancel"] == ("pi_auth",)
+
+
+def test_an_uncollected_hold_on_a_saved_card_is_released(client, db, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    approve_both(client, aine, candles, deal_id)
+    deal = db.get(Deal, deal_id)
+    deal.pickup_at = utcnow() - timedelta(hours=49)
+    db.commit()
+    assert client.get(f"/api/deals/{deal_id}", headers=aine.h).json()["status"] == "cancelled"
+    assert stripe_mode["cancel"] == ("pi_card",)
+    assert client.get(f"/api/deals/{deal_id}", headers=candles.h).json()["status"] == "cancelled"

@@ -312,3 +312,18 @@ def test_withdrawing_is_refused_while_a_deal_is_open(client, agreed, db):
     aine, _, deal_id = agreed
     listing_id = db.get(Deal, deal_id).listing_id
     assert client.post(f"/api/listings/{listing_id}/withdraw", headers=aine.h).status_code == 409
+
+
+def test_the_money_is_held_when_the_seller_approves_last_and_the_buyer_has_a_card(client, agreed):
+    aine, candles, deal_id = agreed
+    client.post("/api/card/start", headers=candles.h)
+    assert act(client, candles, deal_id, "approve").json()["deal"]["status"] == "agreed"
+    assert act(client, aine, deal_id, "approve").json()["deal"]["status"] == "paid"
+    assert pass_code(client, candles, deal_id)
+
+
+def test_a_buyer_with_no_card_pays_after_the_seller_approves_last(client, agreed):
+    aine, candles, deal_id = agreed
+    act(client, candles, deal_id, "approve")
+    assert act(client, aine, deal_id, "approve").json()["deal"]["status"] == "approved"
+    assert act(client, candles, deal_id, "approve").json()["deal"]["status"] == "paid"

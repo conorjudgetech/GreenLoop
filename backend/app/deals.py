@@ -310,7 +310,10 @@ def approve(
         approve_as(db, deal, business)
     checkout_url = None
     if deal.status == "approved" and deal.price_cents > 0:
-        if is_buyer:
+        held = payments.hold_on_card(deal)
+        if held:
+            mark_paid(db, deal, held)
+        elif is_buyer:
             checkout_url = payments.start_hold(deal)
             if checkout_url is None:
                 mark_paid(db, deal, deal.payment_ref)

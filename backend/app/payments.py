@@ -149,6 +149,43 @@ def card_out(business: Business) -> dict:
     return {"card_brand": business.card_brand, "card_last4": business.card_last4}
 
 
+def hold_on_card(deal: Deal) -> str | None:
+    buyer = deal.buyer
+    if not buyer.card_payment_method_id:
+        return None
+    if not live():
+        return f"sim_{secrets.token_hex(8)}"
+    stripe = stripe_api()
+    extra = {}
+    seller = deal.seller
+    if seller.stripe_account_id and seller.payouts_ready:
+        extra["transfer_data"] = {"destination": seller.stripe_account_id}
+    try:
+        # Source: https://docs.stripe.com/payments/checkout/save-and-reuse?payment-ui=stripe-hosted#charge-the-payment-method-later
+        # Source: https://docs.stripe.com/api/payment_intents/create#create_payment_intent-capture_method
+        # Source: https://docs.stripe.com/api/payment_intents/create#create_payment_intent-automatic_payment_methods-allow_redirects
+        # Source: https://docs.stripe.com/api/idempotent_requests
+        intent = stripe.PaymentIntent.create(
+            amount=deal.price_cents,
+            currency="eur",
+            customer=buyer.stripe_customer_id,
+            payment_method=buyer.card_payment_method_id,
+            off_session=True,
+            confirm=True,
+            capture_method="manual",
+            automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
+            metadata={"deal_id": deal.id},
+            idempotency_key=f"hold-{deal.id}-{buyer.card_payment_method_id}",
+            **extra,
+        )
+    except stripe.StripeError:
+        return None
+    if intent["status"] != "requires_capture":
+        release(intent["id"])
+        return None
+    return intent["id"]
+
+
 def keep_card(db: Session, session_id: str) -> Business | None:
     # Source: https://docs.stripe.com/payments/checkout/save-and-reuse?payment-ui=stripe-hosted#retrieve-the-setupintent
     # Source: https://docs.stripe.com/expand#expanding-multiple-levels
