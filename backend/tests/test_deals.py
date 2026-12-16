@@ -365,3 +365,19 @@ def test_the_pass_has_a_number_the_item_and_who_it_is_from_and_for(client, agree
         card["number"]
         == client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).json()["number"]
     )
+
+
+def test_a_deal_is_collected_unless_the_buyer_chooses_delivery(client, agreed):
+    aine, candles, deal_id = agreed
+    assert detail(client, candles, deal_id)["handover"] == "collect"
+    r = act(client, candles, deal_id, "handover", handover="delivery")
+    assert r.status_code == 200 and r.json()["handover"] == "delivery"
+    assert detail(client, aine, deal_id)["handover"] == "delivery"
+
+
+def test_only_the_buyer_chooses_the_handover_and_only_while_the_deal_is_open(client, agreed):
+    aine, candles, deal_id = agreed
+    assert act(client, aine, deal_id, "handover", handover="delivery").status_code == 403
+    assert act(client, candles, deal_id, "handover", handover="post").status_code == 422
+    act(client, aine, deal_id, "cancel")
+    assert act(client, candles, deal_id, "handover", handover="delivery").status_code == 409

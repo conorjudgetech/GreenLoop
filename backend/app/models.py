@@ -173,6 +173,7 @@ class Deal(Base):
     price_cents: Mapped[int] = mapped_column(Integer)
     weight_kg: Mapped[float] = mapped_column(Float, default=0)
     pickup_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    handover: Mapped[str] = mapped_column(String(10), default="collect")
     mode: Mapped[str] = mapped_column(String(10))
     status: Mapped[str] = mapped_column(String(20), default="agreed", index=True)
     seller_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

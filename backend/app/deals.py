@@ -1,6 +1,7 @@
 import hmac
 import secrets
 from datetime import timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -345,6 +346,26 @@ def cancel(
     lock_deal(db, deal)
     require(deal.status in OPEN_DEAL, 409, "not_open", "This deal is already closed.")
     cancel_deal(db, deal, business, "")
+    db.commit()
+    return deal_out(deal, business)
+
+
+# See also: https://docs.python.org/3/library/typing.html#typing.Literal
+class Handover(BaseModel):
+    handover: Literal["collect", "delivery"]
+
+
+@router.post("/deals/{deal_id}/handover")
+def choose_handover(
+    deal_id: str,
+    body: Handover,
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    deal = party_deal(db, deal_id, business)
+    require(business.id == deal.buyer_id, 403, "buyer_only", "Only the buyer chooses this.")
+    require(deal.status in OPEN_DEAL, 409, "not_open", "This deal is already closed.")
+    deal.handover = body.handover
     db.commit()
     return deal_out(deal, business)
 
