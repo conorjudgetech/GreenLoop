@@ -271,3 +271,56 @@ def steps(db: Session, deal: Deal, viewer: Business, needs_you: bool, origin: st
             }
         )
     return {"steps": out, "offers": found}
+
+
+def check(name: str, rule: str, value: str, passed: bool = True) -> dict:
+    return {"name": name, "rule": rule, "value": value, "passed": passed}
+
+
+def checks(db: Session, deal: Deal, viewer: Business) -> list[dict]:
+    rules, km = viewer.rules, apart_km(deal.seller, deal.buyer)
+    found = []
+    if side_of(deal, viewer) == "buyer":
+        want = db.get(Want, deal.want_id) if deal.want_id else None
+        price_each = deal.price_cents // max(deal.quantity, 1)
+        if want is not None:
+            found.append(
+                check(
+                    "Your limit",
+                    f"Up to {money(want.max_price_cents)} each",
+                    money(price_each),
+                    price_each <= want.max_price_cents,
+                )
+            )
+        if deal.price_cents:
+            budget = rules.monthly_budget_cents
+            found.append(
+                check(
+                    "Your budget",
+                    f"{money(budget)} a month",
+                    money(deal.price_cents),
+                    deal.price_cents <= budget,
+                )
+            )
+        other = deal.seller.name
+    else:
+        lowest = deal.listing.price_cents * deal.quantity * rules.floor_percent / 100
+        found.append(
+            check(
+                "Your lowest price",
+                f"{rules.floor_percent}% of the listed price",
+                each(deal.price_cents, deal.quantity),
+                deal.price_cents >= lowest,
+            )
+        )
+        other = deal.buyer.name
+    found.append(
+        check(
+            "Your distance",
+            f"Up to {rules.max_distance_km} km",
+            f"{km} km",
+            km <= rules.max_distance_km,
+        )
+    )
+    found.append(check(f"Rules of {other}", "", "Passed"))
+    return found

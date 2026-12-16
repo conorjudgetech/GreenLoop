@@ -107,6 +107,17 @@ def test_a_cancelled_deal_says_so_on_the_step_where_it_stopped(client, agreed):
     assert deal["steps"][4]["text"] == ""
 
 
+def test_the_buyer_sees_its_own_rules_checked(client, agreed):
+    _, candles, deal_id = agreed
+    checks = detail(client, candles, deal_id)["checks"]
+    assert [(c["name"], c["rule"], c["value"], c["passed"]) for c in checks] == [
+        ("Your limit", "Up to €5 each", "€4.50", True),
+        ("Your budget", "€60 a month", "€54", True),
+        ("Your distance", "Up to 5 km", f"{checks[2]['value']}", True),
+        ("Rules of Áine's Café", "", "Passed", True),
+    ]
+
+
 def test_the_buyer_reads_where_the_seller_listing_came_from(client, agreed):
     _, candles, deal_id = agreed
     deal = detail(client, candles, deal_id)
