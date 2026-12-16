@@ -1,8 +1,21 @@
+from app import ai
 from tests.conftest import JPEG
 
 
 def draft_photo(client, party, name="shelf.jpg", data=JPEG, kind="image/jpeg"):
     return client.post("/api/listings/draft", files={"photo": (name, data, kind)}, headers=party.h)
+
+
+def test_shelf_photo_gives_three_drafts_at_the_concept_prices(client, signup):
+    drafts = draft_photo(client, signup()).json()["drafts"]
+    summary = [(d["title"], d["quantity"], d["unit"], d["price_cents"]) for d in drafts]
+    assert summary == [
+        ("Keep cups", 12, "pieces", 500),
+        ("Serving boards", 2, "pieces", 500),
+        ("Glass jars", 1, "lot", 500),
+    ]
+    assert all(d["status"] == "draft" and d["source"] == "photo" for d in drafts)
+    assert drafts[0]["ai_model"] == "simulated" and drafts[0]["prompt_version"] == "lean-3"
 
 
 def test_an_uploaded_photo_is_kept_in_the_database_and_served(client, signup):
@@ -139,3 +152,38 @@ def test_withdraw_takes_a_live_listing_down(client, signup, listing):
     item = listing(aine)["listing"]
     body = client.post(f"/api/listings/{item['id']}/withdraw", headers=aine.h).json()
     assert body["status"] == "withdrawn"
+
+
+def test_a_draft_says_why_its_price_was_set(client, signup, listing):
+    aine = signup()
+    assert listing(aine, "4 chairs", publish=False)["price_reason"] == ai.SIMILAR
+    stated = listing(aine, "4 chairs at €12 each", publish=False)
+    assert stated["price_reason"] == "The price you gave."
+    assert listing(aine, "a zither", publish=False)["price_reason"] == ai.GUESS
+
+
+def test_a_live_draft_keeps_the_brand_and_the_reasons(client, signup, monkeypatch):
+    ball = ai.Item(
+        title="Football",
+        category="other",
+        quantity=1,
+        weight_kg=0.4,
+        condition="New",
+        brand="Adidas Al Rihla",
+        condition_reason="Clean panels and no scuffs.",
+    )
+    monkeypatch.setattr(ai, "draft", lambda text, image, name="": ([ball], "gpt-4.1-mini"))
+    why = "A match ball like this costs about €150 new."
+    monkeypatch.setattr(ai, "priced", lambda item: (2000, 4000, why))
+    [made] = draft_photo(client, signup(), "ball.jpg").json()["drafts"]
+    assert (made["brand"], made["condition"]) == ("Adidas Al Rihla", "New")
+    assert made["price_cents"] == 3000
+    assert made["condition_reason"] == "Clean panels and no scuffs."
+    assert made["price_reason"] == why
+
+
+def test_the_owner_can_change_the_brand(client, signup, listing):
+    aine = signup()
+    item = listing(aine, "4 chairs", publish=False)
+    changed = client.patch(f"/api/listings/{item['id']}", json={"brand": "Thonet"}, headers=aine.h)
+    assert changed.json()["brand"] == "Thonet"

@@ -14,7 +14,9 @@ from app.config import model_names, settings
 from app.db import utcnow
 from app.models import CATEGORIES, CONDITIONS, Category, Condition
 
-PROMPT_VERSION = "lean-1"
+PROMPT_VERSION = "lean-3"
+SIMILAR = "Based on similar items listed on GreenLoop."
+GUESS = "A starting guess with nothing similar to compare. Change it if you know better."
 SIMULATED = "simulated"
 GEMINI = "gemini-3.8-flash"
 TIMEOUT_SECONDS = 20
@@ -31,10 +33,19 @@ class Item(BaseModel):
     unit: str = Field("pieces", min_length=1, max_length=20)
     weight_kg: float = Field(ge=0, le=100_000)
     condition: Condition = "Good"
+    brand: str = Field("", max_length=60)
+    condition_reason: str = Field("", max_length=200)
 
 
 class Items(BaseModel):
     items: list[Item] = Field(min_length=1, max_length=10)
+
+
+# See also: https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/structured-outputs#use-structured-outputs-with-chat-completions
+class PriceRange(BaseModel):
+    low_cents: int = Field(ge=0, le=1_000_000)
+    high_cents: int = Field(ge=0, le=1_000_000)
+    reason: str = Field("", max_length=240)
 
 
 class Fit(BaseModel):
@@ -43,11 +54,19 @@ class Fit(BaseModel):
     reason: str = Field("", max_length=200)
 
 
+class Fits(BaseModel):
+    fits: list[Fit]
+
+
 class Wanted(BaseModel):
     text: str = Field(min_length=3, max_length=300)
     category: Category
     quantity: int | None = Field(None, ge=1, le=100_000)
     max_price_cents: int = Field(0, ge=0, le=10_000_000)
+
+
+class Said(BaseModel):
+    kind: Literal["request", "listing"]
 
 
 class Move(BaseModel):
@@ -457,7 +476,10 @@ def draft(text: str, image: tuple[bytes, str] | None, filename: str = "") -> tup
             "Use a short plain title, one or two sentences of description (size, material), "
             f"a condition from {', '.join(CONDITIONS)}, "
             f"a category from {', '.join(CATEGORIES)}, a quantity (estimate loose items), a unit "
-            "such as pieces, kg, litres or boxes, and an estimated total weight in kg."
+            "such as pieces, kg, litres or boxes, and an estimated total weight in kg. Give the "
+            "brand and model when a logo or label shows it or the owner names it, and leave it "
+            "empty when unsure. Give one short sentence on what you can see that sets the "
+            "condition."
             f"\n\nThe owner's description: {json.dumps(text)}"
         )
         answer, model = ask(prompt, Items, image)
@@ -493,6 +515,15 @@ ASKED_PATTERN = re.compile(
 
 
 def said(text: str) -> str:
+    if live():
+        prompt = (
+            "A business owner typed this into a surplus exchange. Is it a request for something "
+            "they want, or a listing of something they have to give away or sell?\n"
+            f"{json.dumps(text)}"
+        )
+        answer, _ = ask(prompt, Said)
+        if answer:
+            return answer.kind
     return "request" if REQUEST_PATTERN.search(text.lower()) else "listing"
 
 
@@ -547,6 +578,25 @@ def want_from(text: str) -> tuple[Wanted, str]:
     return simulated_want(text), SIMULATED
 
 
+def priced(item: Item) -> tuple[int, int, str]:
+    if live():
+        prompt = (
+            "Suggest a fair price range per unit, in euro cents, for another Dublin business to "
+            "pay for this surplus item second-hand. Food for charities can be 0, and so can a "
+            "by-product or a broken item that businesses normally give away. Give one short "
+            "sentence on what the range is based on, such as what it costs new and how much a "
+            "used one fetches, and take any brand into account.\n"
+            f"Item: {item.model_dump_json()}"
+        )
+        answer, _ = ask(prompt, PriceRange)
+        if answer:
+            low, high = sorted((answer.low_cents, answer.high_cents))
+            return low, high, answer.reason.strip()
+    entry = known(f"{item.title} {item.description}")
+    low, high = known_price(item)
+    return low, high, SIMILAR if entry else GUESS
+
+
 def known_price(item: Item) -> tuple[int, int]:
     entry = known(f"{item.title} {item.description}")
     return (entry[4], entry[5]) if entry else (100, 300)
@@ -561,6 +611,17 @@ def stems(text: str) -> set[str]:
 def match(listing_text: str, wants: list[tuple[str, str]]) -> list[Fit]:
     if not wants:
         return []
+    if live():
+        prompt = (
+            "A business lists this surplus. Score from 0 to 1 how well it fits each want, and "
+            "give a one-line reason. Leave out wants that do not fit at all.\n"
+            f"Listing: {json.dumps(listing_text)}\n"
+            f"Wants: {json.dumps([{'want_id': i, 'text': t} for i, t in wants])}"
+        )
+        answer, _ = ask(prompt, Fits)
+        if answer:
+            ids = {want_id for want_id, _ in wants}
+            return [fit for fit in answer.fits if fit.want_id in ids and fit.score > 0]
     listing_stems = stems(listing_text)
     fits = []
     for want_id, text in wants:

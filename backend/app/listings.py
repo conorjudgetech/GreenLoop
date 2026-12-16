@@ -83,7 +83,13 @@ def make_drafts(
     drafts = []
     for item in items:
         stated = ai.stated_price(said, item.quantity) if len(items) == 1 else None
-        low, high = (stated, stated) if stated is not None else ai.known_price(item)
+        if stated is not None:
+            low, high, why = stated, stated, "The price you gave."
+        elif model == ai.SIMULATED:
+            low, high = ai.known_price(item)
+            why = ai.SIMILAR if ai.known(f"{item.title} {item.description}") else ai.GUESS
+        else:
+            low, high, why = ai.priced(item)
         listing = Listing(
             seller_id=seller.id,
             title=item.title,
@@ -96,6 +102,9 @@ def make_drafts(
             source=source,
             ai_model=model,
             condition=item.condition,
+            brand=item.brand.strip(),
+            condition_reason=item.condition_reason.strip(),
+            price_reason=why,
             prompt_version=ai.PROMPT_VERSION,
         )
         if 0 < (low + high) / 2 < 100 and listing.quantity > 1:
@@ -175,6 +184,7 @@ class ListingChange(BaseModel):
     unit: str | None = Field(None, min_length=1, max_length=20)
     condition: Condition | None = None
     price_cents: int | None = Field(None, ge=0, le=10_000_000)
+    brand: str | None = Field(None, max_length=60)
 
 
 @router.patch("/listings/{listing_id}")

@@ -100,6 +100,22 @@ def test_live_draft_falls_back_to_simulated_when_models_fail(monkeypatch, live_m
     assert (items[0].title, model) == ("Keep cups", ai.SIMULATED)
 
 
+def test_a_draft_the_stand_in_made_is_priced_by_the_stand_in(
+    client, signup, monkeypatch, live_mode
+):
+    calls = fake_providers(monkeypatch, RuntimeError("down"))
+    r = client.post("/api/listings/draft", data={"text": "12 keep cups"}, headers=signup().h)
+    [item] = r.json()["drafts"]
+    assert (item["ai_model"], item["price_cents"]) == (ai.SIMULATED, 500)
+    assert len(calls) == 1
+
+
+def test_live_match_ignores_unknown_want_ids(monkeypatch, live_mode):
+    answer = '{"fits": [{"want_id": "w1", "score": 0.9}, {"want_id": "evil", "score": 1}]}'
+    fake_providers(monkeypatch, answer)
+    assert [f.want_id for f in ai.match("Cups", [("w1", "cups")])] == ["w1"]
+
+
 @pytest.fixture
 def both_models(monkeypatch):
     monkeypatch.setattr(settings, "azure_openai_endpoint", "https://greenloop.openai.azure.com/")

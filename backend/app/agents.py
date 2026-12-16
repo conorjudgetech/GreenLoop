@@ -21,7 +21,7 @@ from app.deals import (
     spent_this_month,
 )
 from app.models import OPEN_DEAL, Business, Deal, Listing, Rules, Want
-from app.wants import Match, find_matches
+from app.wants import Match, find_matches, worth_asking
 
 router = APIRouter()
 MAX_MOVES_EACH = 3
@@ -305,7 +305,8 @@ def after_want(db: Session, want: Want) -> Deal | None:
     query = select(Listing).where(Listing.status == "live", Listing.seller_id != want.business_id)
     found = []
     for listing in db.scalars(query):
-        found += [(listing, m) for m in find_matches(db, listing) if m.want.id == want.id]
+        if worth_asking(listing, want):
+            found += [(listing, m) for m in find_matches(db, listing) if m.want.id == want.id]
     found.sort(key=lambda pair: (-pair[1].score, pair[1].distance_km))
     for listing_id in sorted(listing.id for listing, _ in found):
         lock_listing(db, listing_id)

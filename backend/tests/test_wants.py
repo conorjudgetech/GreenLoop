@@ -1,4 +1,5 @@
 from app import agents, ai
+from app.config import settings
 from app.models import Listing
 from app.wants import find_matches
 
@@ -50,6 +51,31 @@ def test_match_needs_same_category_and_fitting_words(db, signup, want, listing):
     found = matches_for(db, listing(aine, publish=False)["id"])
     assert [m.business.name for m in found] == ["Liberties Candle Co"]
     assert found[0].reason.startswith("Wants glass jars")
+
+
+def test_a_live_model_is_also_asked_about_a_want_in_another_category_that_shares_a_word(
+    db, signup, want, listing, monkeypatch
+):
+    farm, workshop = (
+        signup("Poolbeg Urban Farm", "Ringsend"),
+        signup("Liberties Furniture Workshop", "The Liberties"),
+    )
+    cafe = signup("Sorrel Coffee", "Portobello")
+    pallets = want(workshop, "broken pallets or other dry timber", "raw_materials", 300)
+    want(cafe, "hessian sacks for a display", "raw_materials", 100)
+    made = listing(farm, "6 broken pallets", publish=False, category="packaging_containers")
+    assert matches_for(db, made["id"]) == []
+    asked = []
+
+    def ask(prompt, schema, *args, **kwargs):
+        asked.append(prompt)
+        return ai.Fits(fits=[ai.Fit(want_id=pallets["id"], score=0.9, reason="Wants pallets")]), "m"
+
+    monkeypatch.setattr(settings, "ai_mode", "live")
+    monkeypatch.setattr(ai, "ask", ask)
+    [found] = matches_for(db, made["id"])
+    assert found.business.name == "Liberties Furniture Workshop"
+    assert "broken pallets or other dry timber" in asked[0] and "hessian" not in asked[0]
 
 
 def test_match_ignores_businesses_beyond_the_seller_distance(db, signup, want, listing):

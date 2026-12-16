@@ -25,6 +25,13 @@ class Match:
         return self.want.business
 
 
+def worth_asking(listing: Listing, want: Want) -> bool:
+    if want.category == listing.category:
+        return True
+    words = ai.stems(f"{listing.title} {listing.description}")
+    return ai.live() and bool(words & ai.stems(want.text))
+
+
 def find_matches(db: Session, listing: Listing, limit: int = 3) -> list[Match]:
     seller = listing.seller
     query = (
@@ -32,13 +39,14 @@ def find_matches(db: Session, listing: Listing, limit: int = 3) -> list[Match]:
         .join(Want.business)
         .where(
             Want.business_id != seller.id,
-            Want.category == listing.category,
             Want.met_at.is_(None),
         )
     )
     distances = {}
     nearby = []
     for want in db.scalars(query):
+        if not worth_asking(listing, want):
+            continue
         distances[want.id] = apart_km(seller, want.business)
         if distances[want.id] <= seller.rules.max_distance_km:
             nearby.append(want)
