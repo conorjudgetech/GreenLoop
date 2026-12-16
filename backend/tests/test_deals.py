@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from app.db import utcnow
 from app.models import Deal, Listing
 
 
@@ -69,6 +72,13 @@ def test_approving_twice_changes_nothing(client, db, agreed):
     assert act(client, aine, deal_id, "approve").json()["deal"]["status"] == "agreed"
 
 
+def test_a_closed_deal_cannot_be_approved(client, agreed):
+    aine, candles, deal_id = agreed
+    act(client, aine, deal_id, "cancel")
+    r = act(client, candles, deal_id, "approve")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_waiting"
+
+
 def test_the_pass_is_for_the_buyer_once_ready(client, agreed):
     aine, candles, deal_id = agreed
     assert client.get(f"/api/deals/{deal_id}/pass", headers=candles.h).status_code == 409
@@ -119,6 +129,39 @@ def test_only_the_seller_scans(client, agreed):
 def test_scanning_before_payment_is_refused(client, agreed):
     aine, _, deal_id = agreed
     assert act(client, aine, deal_id, "scan", code="1234").status_code == 409
+
+
+def test_cancel_reopens_the_listing_and_the_other_side_sees_who_cancelled(client, db, agreed):
+    aine, candles, deal_id = agreed
+    body = act(client, candles, deal_id, "cancel").json()
+    assert body["status"] == "cancelled"
+    deal = db.get(Deal, deal_id)
+    assert db.get(Listing, deal.listing_id).status == "live"
+    seen = detail(client, aine, deal_id)
+    assert seen["status"] == "cancelled"
+    assert seen["events"][-1]["text"] == "Cancelled by Liberties Candle Co."
+
+
+def test_a_completed_deal_cannot_be_cancelled(client, agreed):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    act(client, aine, deal_id, "scan", code=pass_code(client, candles, deal_id))
+    assert act(client, aine, deal_id, "cancel").status_code == 409
+
+
+def test_an_unapproved_deal_expires_after_48_hours(client, db, agreed):
+    aine, _, deal_id = agreed
+    deal = db.get(Deal, deal_id)
+    deal.created_at = utcnow() - timedelta(hours=49)
+    db.commit()
+    body = detail(client, aine, deal_id)
+    assert body["status"] == "expired" and body["events"][-1]["kind"] == "expired"
+    assert client.get(f"/api/listings/{deal.listing_id}", headers=aine.h).json()["status"] == "live"
+
+
+def test_a_deal_inside_48_hours_does_not_expire(client, agreed):
+    aine, _, deal_id = agreed
+    assert detail(client, aine, deal_id)["status"] == "agreed"
 
 
 def test_withdrawing_is_refused_while_a_deal_is_open(client, agreed, db):

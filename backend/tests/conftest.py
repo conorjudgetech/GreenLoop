@@ -1,4 +1,5 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "sqlite://")
 os.environ["BCRYPT_ROUNDS"] = "4"
@@ -104,3 +105,8 @@ def agreed(demo, listing):
     aine, candles = demo
     published = listing(aine)
     return aine, candles, published["deals"][0]["id"]
+
+
+def at_once(*calls):
+    with ThreadPoolExecutor(len(calls)) as pool:
+        return [future.result() for future in [pool.submit(call) for call in calls]]

@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
 from app import payments
@@ -22,6 +22,7 @@ from app.models import (
 )
 
 router = APIRouter()
+APPROVAL_WINDOW = timedelta(hours=48)
 # Source: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling
 MAX_WRONG_SCANS = 5
 wrong_scans: dict[str, int] = {}
@@ -118,6 +119,47 @@ def events_out(db: Session, deal: Deal) -> list[dict]:
     return [as_dict(event) for event in db.scalars(query)]
 
 
+def reopen(listing: Listing) -> None:
+    if listing.status == "agreed":
+        listing.status = "live"
+
+
+# See also: https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS
+def lock_deal(db: Session, deal: Deal) -> None:
+    db.execute(update(Deal).where(Deal.id == deal.id).values(status=Deal.status))
+    db.refresh(deal)
+
+
+def cancel_deal(db: Session, deal: Deal, by: Business, reason: str) -> None:
+    deal.status = "cancelled"
+    actor = "seller" if by.id == deal.seller_id else "buyer"
+    add_event(db, deal, actor, "cancelled", f"Cancelled by {by.name}. {reason}".strip())
+    reopen(deal.listing)
+
+
+def expire_old(db: Session) -> None:
+    now = utcnow()
+    waiting = Deal.created_at < now - APPROVAL_WINDOW
+    unapproved = and_(Deal.status == "agreed", waiting)
+    unpaid = and_(Deal.status == "approved", Deal.price_cents > 0, waiting)
+    ready = or_(Deal.status == "paid", and_(Deal.status == "approved", Deal.price_cents == 0))
+    uncollected = and_(ready)
+    overdue = select(Deal).where(or_(unapproved, unpaid, uncollected)).order_by(Deal.id)
+    late = [(deal, deal.status) for deal in db.scalars(overdue)]
+    for deal, _ in late:
+        lock_deal(db, deal)
+    for deal, status in late:
+        if deal.status != status:
+            continue
+        if status == "paid" or deal.price_cents == 0:
+            continue
+        missed = "approved" if status == "agreed" else "paid"
+        deal.status = "expired"
+        add_event(db, deal, "system", "expired", f"Expired: not {missed} within 48 hours.")
+        reopen(deal.listing)
+    db.commit()
+
+
 def party_deal(db: Session, deal_id: str, business: Business) -> Deal:
     deal = get_or_404(db, Deal, deal_id, "That deal")
     is_party = business.id in (deal.seller_id, deal.buyer_id)
@@ -141,6 +183,7 @@ def mark_paid(db: Session, deal: Deal, payment_ref: str) -> None:
 def get_deal(
     deal_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
 ):
+    expire_old(db)
     deal = party_deal(db, deal_id, business)
     return {**deal_out(deal, business), "events": events_out(db, deal)}
 
@@ -165,7 +208,9 @@ def approve(
     business: Business = Depends(current_business),
     db: Session = Depends(get_db),
 ):
+    expire_old(db)
     deal = party_deal(db, deal_id, business)
+    lock_deal(db, deal)
     is_buyer = business.id == deal.buyer_id
     waiting = deal.status == "agreed" or (deal.status == "approved" and deal.price_cents > 0)
     require(waiting, 409, "not_waiting", "This deal is not waiting for approval.")
@@ -182,6 +227,18 @@ def approve(
     if checkout_url:
         out["checkout_url"] = checkout_url
     return out
+
+
+@router.post("/deals/{deal_id}/cancel")
+def cancel(
+    deal_id: str, business: Business = Depends(current_business), db: Session = Depends(get_db)
+):
+    deal = party_deal(db, deal_id, business)
+    lock_deal(db, deal)
+    require(deal.status in OPEN_DEAL, 409, "not_open", "This deal is already closed.")
+    cancel_deal(db, deal, business, "")
+    db.commit()
+    return deal_out(deal, business)
 
 
 def ready_for_handover(deal: Deal) -> bool:
@@ -211,6 +268,7 @@ def scan(
 ):
     deal = party_deal(db, deal_id, business)
     require(business.id == deal.seller_id, 403, "seller_only", "Only the seller scans the pass.")
+    lock_deal(db, deal)
     require(ready_for_handover(deal), 409, "not_ready", "This deal is not ready for handover.")
     tries = wrong_scans.get(deal.id, 0)
     require(tries < MAX_WRONG_SCANS, 429, "too_many_attempts", "Too many wrong codes.")
