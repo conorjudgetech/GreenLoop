@@ -2,7 +2,7 @@ import hmac
 import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
@@ -149,6 +149,7 @@ def lock_deal(db: Session, deal: Deal) -> None:
 
 
 def cancel_deal(db: Session, deal: Deal, by: Business, reason: str) -> None:
+    payments.release(deal.payment_ref)
     deal.status = "cancelled"
     actor = "seller" if by.id == deal.seller_id else "buyer"
     add_event(db, deal, actor, "cancelled", f"Cancelled by {by.name}. {reason}".strip())
@@ -158,6 +159,7 @@ def cancel_deal(db: Session, deal: Deal, by: Business, reason: str) -> None:
 
 # See also: https://docs.stripe.com/payments/place-a-hold-on-a-payment-method
 def release_uncollected(db: Session, deal: Deal) -> None:
+    payments.release(deal.payment_ref)
     deal.status = "cancelled"
     add_event(db, deal, "system", "cancelled", "Cancelled: not collected within 48 hours.")
     reopen(deal.listing)
@@ -365,6 +367,7 @@ def scan(
     if not hmac.compare_digest(body.code, deal.pass_code or ""):
         wrong_scans[deal.id] = tries + 1
         raise ApiError(422, "wrong_code", "That code does not match the buyer's pass.")
+    payments.capture(deal.payment_ref)
     deal.status, deal.completed_at = "completed", utcnow()
     listing = deal.listing
     if deal.quantity >= listing.quantity:
@@ -376,3 +379,19 @@ def scan(
     add_event(db, deal, "seller", "handed_over", f"Handed over and scanned.{paid}")
     db.commit()
     return deal_out(deal, business)
+
+
+@router.post("/payments/webhook")
+async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
+    event = payments.read_webhook(await request.body(), request.headers.get("stripe-signature", ""))
+    thing = event["data"]["object"]
+    if event["type"] == "checkout.session.completed":
+        deal = db.get(Deal, (thing.get("metadata") or {}).get("deal_id", ""))
+        if deal is not None:
+            lock_deal(db, deal)
+        if deal is not None and deal.status == "approved":
+            mark_paid(db, deal, thing["payment_intent"])
+        elif deal is None or deal.payment_ref != thing.get("payment_intent"):
+            payments.release(thing.get("payment_intent"))
+    db.commit()
+    return {"received": True}

@@ -1,4 +1,12 @@
-from app.config import Settings
+from app.config import DEFAULT_JWT_SECRET, Settings
+
+
+def test_health_reports_simulated_modes_by_default(client):
+    body = client.get("/api/health").json()
+    assert body == {
+        "status": "ok",
+        "mode": {"ai": "simulated", "payments": "simulated", "square": "simulated"},
+    }
 
 
 def test_unknown_route_uses_the_error_shape(client):
@@ -14,6 +22,27 @@ def test_defaults_have_no_problems_outside_production():
 def test_production_refuses_default_secret_and_simulated_payments():
     problems = Settings({"ENV": "production"}).problems()
     assert any("JWT_SECRET" in p for p in problems)
+    assert any("simulated payments" in p for p in problems)
+
+
+def test_production_allows_simulated_payments_in_demo_mode():
+    env = {"ENV": "production", "DEMO_MODE": "true", "JWT_SECRET": "x" * 40}
+    assert Settings(env).problems() == []
+
+
+def test_production_refuses_default_secret_even_in_demo_mode():
+    env = {"ENV": "production", "DEMO_MODE": "true", "JWT_SECRET": DEFAULT_JWT_SECRET}
+    assert Settings(env).problems()
+
+
+def test_live_modes_need_their_keys():
+    env = {"AI_MODE": "live", "PAYMENTS_MODE": "stripe", "SQUARE_MODE": "live"}
+    assert len(Settings(env).problems()) == 3
+
+
+def test_an_unknown_mode_is_refused_rather_than_simulated():
+    problems = Settings({"PAYMENTS_MODE": "live"}).problems()
+    assert problems == ["PAYMENTS_MODE must be simulated or stripe."]
 
 
 def test_live_ai_works_with_azure_alone_and_needs_no_key():

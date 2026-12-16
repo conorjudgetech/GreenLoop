@@ -154,7 +154,7 @@ class Deal(Base):
     status: Mapped[str] = mapped_column(String(20), default="agreed", index=True)
     seller_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     buyer_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-    payment_ref: Mapped[str | None] = mapped_column(String(100))
+    payment_ref: Mapped[str | None] = mapped_column(String(120))
     pass_code: Mapped[str | None] = mapped_column(String(4))
     created_at: Mapped[datetime] = created_column()
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

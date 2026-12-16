@@ -30,13 +30,17 @@ class Settings:
         self.azure_openai_key = e.get("AZURE_OPENAI_KEY", "")
         self.gemini_api_key = e.get("GEMINI_API_KEY", "")
 
+        self.payments_mode = e.get("PAYMENTS_MODE", "simulated")
+        self.stripe_secret_key = e.get("STRIPE_SECRET_KEY", "")
+        self.stripe_webhook_secret = e.get("STRIPE_WEBHOOK_SECRET", "")
+
         self.square_mode = e.get("SQUARE_MODE", "simulated")
         self.square_app_id = e.get("SQUARE_APP_ID", "")
         self.square_app_secret = e.get("SQUARE_APP_SECRET", "")
         self.square_base_url = e.get("SQUARE_BASE_URL", "https://connect.squareupsandbox.com")
 
     def modes(self) -> dict[str, str]:
-        return {"ai": self.ai_mode, "square": self.square_mode}
+        return {"ai": self.ai_mode, "payments": self.payments_mode, "square": self.square_mode}
 
     def ai_ready(self, name: str) -> bool:
         if name == "azure":
@@ -70,13 +74,17 @@ class Settings:
                 found.append(f"{name.upper()}_MODE must be simulated or {real[name]}.")
         if self.ai_mode == "live":
             found += self.ai_problems()
+        if self.payments_mode == "stripe" and not (
+            self.stripe_secret_key and self.stripe_webhook_secret
+        ):
+            found.append("PAYMENTS_MODE=stripe needs STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET.")
         if self.square_mode == "live" and not (self.square_app_id and self.square_app_secret):
             found.append("SQUARE_MODE=live needs SQUARE_APP_ID and SQUARE_APP_SECRET.")
         if self.env == "production":
             # Source: https://www.rfc-editor.org/rfc/rfc7518#section-3.2
             if self.jwt_secret == DEFAULT_JWT_SECRET or len(self.jwt_secret) < 32:
                 found.append("Production needs its own JWT_SECRET of at least 32 characters.")
-            if not self.demo_mode:
+            if self.payments_mode == "simulated" and not self.demo_mode:
                 found.append("Production refuses simulated payments unless DEMO_MODE=true.")
         return found
 
