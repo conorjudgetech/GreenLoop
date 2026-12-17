@@ -2,16 +2,17 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "e2e",
-  use: { baseURL: "http://localhost:5173" },
+  use: { baseURL: "http://localhost:5301" },
+  // Source: https://playwright.dev/docs/test-webserver#multiple-web-servers
   webServer: [
     {
-      command: "python -m uvicorn app.main:app --port 8000",
+      command: "python -m uvicorn app.main:app --port 8301",
       cwd: "../backend",
-      url: "http://localhost:8000/api/health",
+      url: "http://localhost:8301/api/health",
     },
     {
       command: "npm run dev",
-      url: "http://localhost:5173",
+      url: "http://localhost:5301",
     },
   ],
 });
