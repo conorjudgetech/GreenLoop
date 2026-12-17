@@ -1,15 +1,17 @@
-import js from "@eslint/js";
-import { defineConfig } from "eslint/config";
-import jsxA11y from "eslint-plugin-jsx-a11y";
-import reactHooks from "eslint-plugin-react-hooks";
-import globals from "globals";
-import tseslint from "typescript-eslint";
+import js from '@eslint/js'
+import tseslint from 'typescript-eslint'
+import a11y from 'eslint-plugin-jsx-a11y'
+import hooks from 'eslint-plugin-react-hooks'
+import globals from 'globals'
 
-export default defineConfig(
-  { ignores: ["dist", "test-results", "playwright-report"] },
+export default tseslint.config(
   js.configs.recommended,
-  tseslint.configs.recommended,
-  jsxA11y.flatConfigs.recommended,
-  reactHooks.configs.flat.recommended,
-  { languageOptions: { globals: globals.browser } },
-);
+  ...tseslint.configs.recommended,
+  a11y.flatConfigs.recommended,
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    languageOptions: { globals: globals.browser },
+    plugins: { 'react-hooks': hooks },
+    rules: hooks.configs.recommended.rules,
+  },
+)
