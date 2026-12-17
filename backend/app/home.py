@@ -1,11 +1,14 @@
+import csv
+import io
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import bags, signals
+from app.ai import DUBLIN
 from app.auth import current_business
 from app.db import get_db, utcnow
 from app.deals import amount, deal_out, expire_old, ready_for_handover
@@ -43,6 +46,10 @@ FACTOR_SOURCE = (
 def co2e_per_kg(category: str) -> float:
     tons = TCO2E_PER_SHORT_TON.get(category)
     return 0.0 if tons is None else tons * 1000 / 907.18474
+
+
+def co2e_of(row: dict) -> float:
+    return row["kg"] * co2e_per_kg(row["category"])
 
 
 @router.get("/today")
@@ -178,7 +185,10 @@ def period_start(period: str, now: datetime) -> datetime | None:
 def deal_row(deal: Deal, business: Business) -> dict:
     sold = deal.seller_id == business.id
     other = deal.buyer if sold else deal.seller
-    role = "bought" if not sold else "sold" if deal.price_cents else "given"
+    if sold:
+        role = "sold" if deal.price_cents else "given"
+    else:
+        role = "bought" if deal.price_cents else "received"
     return {
         "id": deal.id,
         "at": deal.completed_at,
@@ -285,7 +295,7 @@ def impact(
     totals = {"kg": 0.0, "co2e": 0.0, "euro": 0, "donated": 0}
     for row in rows:
         totals["kg"] += row["kg"]
-        totals["co2e"] += row["kg"] * co2e_per_kg(row["category"])
+        totals["co2e"] += co2e_of(row)
         totals["euro"] += row["earned"]
         totals["donated"] += int(row["role"] == "given")
         month = months.setdefault(f"{row['at']:%Y-%m}", {"kg": 0.0, "euro_cents": 0})
@@ -313,3 +323,72 @@ def impact(
         "history": history,
         "factor_source": FACTOR_SOURCE,
     }
+
+
+CATEGORY_NAMES = {
+    "food_beverage": "Food and drink",
+    "packaging_containers": "Packaging",
+    "furniture_equipment": "Furniture and equipment",
+    "textiles": "Textiles",
+    "raw_materials": "Raw materials",
+    "horticulture_organic": "Plants and organic",
+    "office_supplies": "Office supplies",
+    "electronics": "Electronics",
+    "other": "Other",
+}
+EXPORT_HEADER = (
+    "Date",
+    "Item",
+    "Category",
+    "Quantity",
+    "Unit",
+    "Weight (kg)",
+    "Partner",
+    "Role",
+    "Price (EUR)",
+    "CO2e avoided (kg)",
+)
+# Source: https://owasp.org/www-community/attacks/CSV_Injection#excel-resistant-mitigation
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def as_text(value: str) -> str:
+    return f"\t{value}" if value.startswith(FORMULA_START) else value
+
+
+def export_row(row: dict) -> list:
+    return [
+        row["at"].astimezone(DUBLIN).date().isoformat(),
+        as_text(row["item"]),
+        CATEGORY_NAMES.get(row["category"], "Other"),
+        row["quantity"],
+        as_text(row["unit"]),
+        row["kg"],
+        as_text(row["partner"]),
+        row["role"],
+        f"{row['price_cents'] / 100:.2f}",
+        round(co2e_of(row), 2),
+    ]
+
+
+def export_name(period: str, now: datetime) -> str:
+    named = {"month": f"{now:%Y-%m}", "year": f"{now:%Y}"}.get(period, "all")
+    return f"greenloop-activity-{named}.csv"
+
+
+@router.get("/impact/export")
+def export(
+    period: Literal["month", "year", "all"] = "all",
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    now = utcnow()
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(EXPORT_HEADER)
+    writer.writerows(
+        export_row(row) for row in activity_rows(db, business, period_start(period, now))
+    )
+    # Source: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Disposition#as_a_response_header_for_the_main_body
+    named = f'attachment; filename="{export_name(period, now)}"'
+    return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": named})
