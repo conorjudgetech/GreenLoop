@@ -27,6 +27,7 @@ from app import (
     signals,
     signin,
     wants,
+    web,
 )
 from app.config import settings
 from app.db import ApiError
@@ -114,3 +115,5 @@ for module in (
     api.include_router(module.router)
 app.include_router(api)
 app.mount("/api/mcp", connector.endpoint, name="connector")
+if settings.web_dir:
+    web.serve(app, settings.web_dir)

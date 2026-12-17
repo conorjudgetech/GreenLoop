@@ -18,6 +18,7 @@ class Settings:
         self.jwt_secret = e.get("JWT_SECRET", DEFAULT_JWT_SECRET)
         self.public_url = e.get("PUBLIC_URL", "http://localhost:5301").rstrip("/")
         self.cors_origins = e.get("CORS_ORIGINS", "http://localhost:5301").split(",")
+        self.web_dir = e.get("WEB_DIR", "")
         self.device_key = e.get("DEVICE_KEY", "")
         self.google_client_id = e.get("GOOGLE_CLIENT_ID", "")
         self.google_client_secret = e.get("GOOGLE_CLIENT_SECRET", "")

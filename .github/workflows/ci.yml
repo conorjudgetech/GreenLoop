@@ -63,6 +63,48 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/greenloop
 
+  container:
+    runs-on: ubuntu-latest
+    # Source: https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers#configuring-the-runner-job-for-jobs-directly-on-the-runner-machine
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t greenloop .
+      - name: Start the container twice on PostgreSQL with demo data
+        run: |
+          start() {
+            docker run -d --name app --network host -e PORT=8000 -e DEMO_MODE=true \
+              -e DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres \
+              -e JWT_SECRET="$(openssl rand -hex 32)" greenloop
+            for _ in $(seq 30); do curl -fsS localhost:8000/api/health && return; sleep 2; done
+            return 1
+          }
+          start
+          docker rm -f app
+          start
+          docker logs app 2>&1 | grep "Already seeded"
+      - name: Serve the API, the web app and its screens from one address
+        run: |
+          curl -fsS localhost:8000/ | grep 'id="root"'
+          curl -fsS localhost:8000/home | grep 'id="root"'
+          curl -fsS -o /dev/null localhost:8000/seed/ph-boards.jpg
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/api/nowhere)" = 404
+          curl -fsS -X POST localhost:8000/api/auth/login -H 'content-type: application/json' \
+            -d '{"email":"aine@greenloop.example","password":"harbour-lantern-demo-42"}' | grep token
+      - if: failure()
+        run: docker logs app
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
