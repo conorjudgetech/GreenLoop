@@ -7,12 +7,15 @@ from sqlalchemy import func, select
 from app import ai
 from app.config import settings
 from app.models import (
+    AREAS,
     Bag,
     Business,
     Deal,
     Listing,
+    Want,
+    km_between,
 )
-from app.seed import PASSWORD, add_bag, main, seed
+from app.seed import NEIGHBOURS, PASSWORD, add_bag, main, seed
 from tests.conftest import JPEG
 
 
@@ -35,6 +38,13 @@ def summary(deal):
     return deal["other"]["name"], deal["price_cents"], deal["status"]
 
 
+def test_seeding_twice_changes_nothing(db, people):
+    listings = db.scalar(select(func.count(Listing.id)))
+    assert seed(db) is False
+    assert db.scalar(select(func.count(Listing.id))) == listings
+    assert db.scalar(select(func.count(Business.id))) == 26
+
+
 def test_the_four_owners_have_their_faces(client, people):
     faces = {who: client.get("/api/me", headers=people[who]).json()["face_url"] for who in people}
     assert faces == {
@@ -43,6 +53,28 @@ def test_the_four_owners_have_their_faces(client, people):
         "farm": "/seed/face-niamh.jpg",
         "workshop": "/seed/face-sean.jpg",
     }
+
+
+def test_browse_shows_what_the_others_have(client, people):
+    found = client.get("/api/listings", headers=people["aine"]).json()
+    titles = {x["title"] for x in found}
+    assert {
+        "Serving boards",
+        "Timber offcuts",
+        "Glass jars",
+        "Jute sacks",
+        "Wooden crates",
+    } <= titles
+    assert len(found) == 19
+    boards = next(x for x in found if x["title"] == "Serving boards")
+    assert (boards["quantity"], boards["price_cents"], boards["distance_km"]) == (8, 1000, 2.3)
+    assert boards["seller"]["name"] == "Seán's Workshop"
+    assert boards["seller"]["face_url"] == "/seed/face-sean.jpg"
+    assert boards["origin"] == {"kind": "photo", "name": ""}
+    prices = {x["title"]: (x["seller"]["name"], x["distance_km"], x["price_cents"]) for x in found}
+    assert prices["Glass jars"] == ("Finch and Marrow Deli", 0.9, 0)
+    assert prices["Jute sacks"] == ("Thomas Court Bakehouse", 1.2, 0)
+    assert prices["Wooden crates"] == ("Cross Guns Hardware", 1.2, 150)
 
 
 def fill_the_bin(client, monkeypatch, aine_id):
@@ -166,6 +198,32 @@ def test_every_seeded_picture_is_in_the_web_app(db, people):
     assert all((public / photo.lstrip("/")).is_file() for photo in photos)
 
 
+def test_the_neighbours_fill_six_areas_each_inside_its_own(db, people):
+    names = [name for _, name, *_ in NEIGHBOURS]
+    neighbours = db.scalars(select(Business).where(Business.name.in_(names))).all()
+    assert len(neighbours) == 16
+    assert {b.area for b in neighbours} == {
+        "Stoneybatter",
+        "Smithfield",
+        "Phibsborough",
+        "Drumcondra",
+        "The Liberties",
+        "Ringsend",
+    }
+    assert all(km_between((b.lat, b.lon), AREAS[b.area]) < 0.6 for b in neighbours)
+    assert {b.kind for b in neighbours} == {"business"}
+
+
+def test_the_neighbours_offer_and_ask_only_outside_what_the_demo_trades(db, people):
+    names = [name for _, name, *_ in NEIGHBOURS]
+    ids = select(Business.id).where(Business.name.in_(names))
+    listings = db.scalars(select(Listing).where(Listing.seller_id.in_(ids))).all()
+    wants = db.scalars(select(Want).where(Want.business_id.in_(ids))).all()
+    assert len(listings) == 16 and len(wants) == 6
+    assert not {x.category for x in [*listings, *wants]} & DEMO_CATEGORIES
+    assert {listing.status for listing in listings} == {"live"}
+
+
 @pytest.fixture
 def command(monkeypatch):
     monkeypatch.setattr(settings, "env", "development")
@@ -204,6 +262,13 @@ def test_seeding_asks_no_model_when_the_ai_is_live(db, monkeypatch):
     assert seed(db) is True
 
 
+def test_seeding_from_the_command_line_twice_changes_nothing(db, command):
+    assert command([]) == "Seeded the demo businesses."
+    seeded = counts(db)
+    assert command([]) == "Already seeded; nothing changed."
+    assert counts(db) == seeded and seeded[0] == 26
+
+
 def test_the_four_businesses_of_the_loop_collect_on_their_own_days(db, people):
     loop = ("aine", "grower", "farm", "workshop")
     rounds = {
@@ -227,6 +292,17 @@ def test_john_lives_round_the_corner_from_the_cafe(client, people):
 
 def test_aines_cafe_closes_at_six(client, people):
     assert client.get("/api/me", headers=people["aine"]).json()["closes_at"] == "18:00"
+
+
+def test_a_seeded_neighbour_approves_a_new_accounts_reservation(client, db, people, signup):
+    newcomer = signup("Bridgefoot Yard", "Smithfield")
+    crates = db.scalar(select(Listing).where(Listing.title == "Wooden crates"))
+    url = f"/api/listings/{crates.id}/reserve"
+    deal = client.post(url, json={"quantity": 2}, headers=newcomer.h).json()
+    assert (deal["status"], deal["pickup_at"] is not None) == ("approved", True)
+    sacks = db.scalar(select(Listing).where(Listing.title == "Jute sacks"))
+    free = client.post(f"/api/listings/{sacks.id}/reserve", json={}, headers=newcomer.h).json()
+    assert free["status"] == "approved"
 
 
 def test_seeded_people_greet_by_name_and_cafes_sell_food(client, people):

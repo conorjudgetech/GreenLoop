@@ -176,6 +176,336 @@ DONE = [
 BAGS_SOLD = [3, 10, 17]
 
 
+NEIGHBOURS = [
+    (
+        "halyard",
+        "Halyard Print Studio",
+        "Stoneybatter",
+        (53.3553, -6.2868),
+        [
+            (
+                "4 boxes of paper offcuts",
+                2,
+                {
+                    "title": "Card offcuts",
+                    "photo_url": "/seed/ph-card.jpg",
+                    "category": "office_supplies",
+                    "price_cents": 0,
+                    "description": "Corrugated card in large flat sheets.",
+                },
+            )
+        ],
+        [("flat cardboard boxes for posting prints", "packaging_containers", 50)],
+    ),
+    (
+        "arbour",
+        "Arbour Cycles",
+        "Stoneybatter",
+        (53.3511, -6.2861),
+        [
+            (
+                "15 worn bike tyres",
+                3,
+                {
+                    "title": "Bike tyres",
+                    "photo_url": "/seed/ph-tyres.jpg",
+                    "weight_kg": 12,
+                    "category": "other",
+                    "price_cents": 0,
+                    "description": "Worn mountain bike tyres, good for planters and crafts.",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "kirwan",
+        "Kirwan Street Florist",
+        "Stoneybatter",
+        (53.3542, -6.2821),
+        [
+            (
+                "10 florist buckets",
+                4,
+                {
+                    "title": "Florist buckets",
+                    "photo_url": "/seed/ph-buckets.jpg",
+                    "category": "packaging_containers",
+                    "price_cents": 100,
+                    "description": "Plastic and metal buckets, rinsed.",
+                },
+            )
+        ],
+        [("ribbon or fabric offcuts for wrapping bouquets", "textiles", 0)],
+    ),
+    (
+        "kiln",
+        "Kiln Lane Ceramics",
+        "Smithfield",
+        (53.3469, -6.2803),
+        [
+            (
+                "6 glaze buckets",
+                5,
+                {
+                    "title": "Glaze buckets",
+                    "photo_url": "/seed/ph-glaze.jpg",
+                    "category": "packaging_containers",
+                    "price_cents": 150,
+                    "description": "Twenty-litre buckets with dried glaze, to be washed.",
+                },
+            )
+        ],
+        [("old newspaper for wrapping pots", "office_supplies", 0)],
+    ),
+    (
+        "bluecoat",
+        "Bluecoat Tailoring",
+        "Smithfield",
+        (53.3498, -6.2759),
+        [
+            (
+                "3 kg wool suiting offcuts",
+                1,
+                {
+                    "title": "Wool suiting offcuts",
+                    "photo_url": "/seed/ph-wool.jpg",
+                    "category": "textiles",
+                    "price_cents": 300,
+                    "description": "Navy and grey worsted, pieces up to half a metre.",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "halfpenny",
+        "Halfpenny Framing",
+        "Smithfield",
+        (53.3481, -6.2751),
+        [
+            (
+                "40 mount board offcuts",
+                6,
+                {
+                    "title": "Mount board offcuts",
+                    "photo_url": "/seed/ph-mountboard.jpg",
+                    "weight_kg": 4,
+                    "category": "office_supplies",
+                    "price_cents": 0,
+                    "description": "White and cream, mostly A4 or smaller.",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "crossguns",
+        "Cross Guns Hardware",
+        "Phibsborough",
+        (53.3629, -6.2767),
+        [
+            (
+                "8 crates",
+                2,
+                {
+                    "title": "Wooden crates",
+                    "category": "packaging_containers",
+                    "price_cents": 150,
+                    "description": "Solid wooden crates from deliveries.",
+                    "photo_url": "/seed/ph-crates.jpg",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "royalcanal",
+        "Royal Canal Records",
+        "Phibsborough",
+        (53.3593, -6.2741),
+        [
+            (
+                "30 record mailers",
+                3,
+                {
+                    "title": "Record mailers",
+                    "photo_url": "/seed/ph-mailers.jpg",
+                    "weight_kg": 4,
+                    "category": "packaging_containers",
+                    "price_cents": 0,
+                    "description": "White cardboard mailers, used once.",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "glasshouse",
+        "Glasshouse Phone Repair",
+        "Phibsborough",
+        (53.3613, -6.2714),
+        [
+            (
+                "15 phone chargers",
+                4,
+                {
+                    "title": "Phone chargers",
+                    "photo_url": "/seed/ph-chargers.jpg",
+                    "weight_kg": 1.5,
+                    "category": "electronics",
+                    "price_cents": 200,
+                    "description": "Chargers and cables, tested.",
+                },
+            )
+        ],
+        [("broken phones for parts", "electronics", 0)],
+    ),
+    (
+        "clonliffe",
+        "Clonliffe Stationers",
+        "Drumcondra",
+        (53.3677, -6.2574),
+        [
+            (
+                "20 ring binders",
+                5,
+                {
+                    "title": "Ring binders",
+                    "photo_url": "/seed/ph-binders.jpg",
+                    "category": "office_supplies",
+                    "price_cents": 50,
+                    "description": "A4 lever arch files, some with old labels.",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "hollybank",
+        "Hollybank Yoga Studio",
+        "Drumcondra",
+        (53.3716, -6.2541),
+        [
+            (
+                "12 yoga mats",
+                7,
+                {
+                    "title": "Yoga mats",
+                    "photo_url": "/seed/ph-mats.jpg",
+                    "category": "other",
+                    "price_cents": 300,
+                    "description": "Worn but clean, from the studio's old set.",
+                },
+            )
+        ],
+        [("small glass jars for loose tea", "packaging_containers", 0)],
+    ),
+    (
+        "marrowbone",
+        "Marrowbone Sign Co",
+        "The Liberties",
+        (53.3397, -6.2843),
+        [
+            (
+                "10 vinyl roll ends",
+                2,
+                {
+                    "title": "Vinyl roll ends",
+                    "photo_url": "/seed/ph-vinyl.jpg",
+                    "category": "other",
+                    "price_cents": 0,
+                    "description": "Sign vinyl in mixed colours, a metre or two on each roll.",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "weavers",
+        "Weavers Hall Upholstery",
+        "The Liberties",
+        (53.3389, -6.2791),
+        [
+            (
+                "2 bags of upholstery fabric offcuts",
+                3,
+                {
+                    "title": "Upholstery fabric offcuts",
+                    "photo_url": "/seed/ph-upholstery.jpg",
+                    "category": "textiles",
+                    "price_cents": 0,
+                    "description": "Heavy cotton and velvet pieces.",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "thomascourt",
+        "Thomas Court Bakehouse",
+        "The Liberties",
+        (53.3432, -6.2794),
+        [
+            (
+                "15 jute sacks",
+                1,
+                {
+                    "title": "Jute sacks",
+                    "weight_kg": 1.5,
+                    "category": "packaging_containers",
+                    "price_cents": 0,
+                    "description": "Empty jute flour sacks, shaken out.",
+                    "photo_url": "/seed/ph-sacks.jpg",
+                },
+            )
+        ],
+        [],
+    ),
+    (
+        "ebbtide",
+        "Ebbtide Brewing",
+        "Ringsend",
+        (53.3417, -6.2249),
+        [
+            (
+                "20 malt sacks",
+                4,
+                {
+                    "title": "Malt sacks",
+                    "photo_url": "/seed/ph-malt.jpg",
+                    "weight_kg": 4,
+                    "category": "packaging_containers",
+                    "price_cents": 0,
+                    "description": "Woven malt sacks, 25 kg size.",
+                },
+            )
+        ],
+        [("bottle crates", "packaging_containers", 200)],
+    ),
+    (
+        "thorncastle",
+        "Thorncastle Sailmakers",
+        "Ringsend",
+        (53.3425, -6.2276),
+        [
+            (
+                "5 kg sailcloth offcuts",
+                6,
+                {
+                    "title": "Sailcloth offcuts",
+                    "photo_url": "/seed/ph-sailcloth.jpg",
+                    "category": "textiles",
+                    "price_cents": 500,
+                    "description": "Dacron offcuts, good for bags.",
+                },
+            )
+        ],
+        [],
+    ),
+]
+
+
 def seeded_id(handle: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{handle}.greenloop.example"))
 
@@ -280,6 +610,31 @@ def sold_bag(db: Session, cafe: Business, days_ago: int) -> None:
         )
 
 
+def add_neighbours(db: Session, password_hash: str) -> None:
+    for handle, name, area, (lat, lon), offers, wants in NEIGHBOURS:
+        business = Business(
+            id=seeded_id(handle),
+            name=name,
+            area=area,
+            lat=lat,
+            lon=lon,
+            kind="business",
+            email=f"{handle}@greenloop.example",
+            address=ADDRESSES[handle],
+            password_hash=password_hash,
+            rules=Rules(auto_approve_sales=True, auto_approve_free=True),
+        )
+        business.created_at = utcnow() - timedelta(days=45)
+        db.add(business)
+        db.flush()
+        for text, category, most in wants:
+            db.add(
+                Want(business_id=business.id, text=text, category=category, max_price_cents=most)
+            )
+        for text, days_ago, changes in offers:
+            add_listing(db, business, text, "live", days_ago, **changes)
+
+
 def seed(db: Session) -> bool:
     if db.scalar(select(Business).where(Business.email == "aine@greenloop.example")):
         return False
@@ -327,6 +682,7 @@ def seed(db: Session) -> bool:
         )
     )
     db.add(Connection(business_id=people["aine"].id, provider="bin", name="Bin 1", access_token=""))
+    add_neighbours(db, password_hash)
     db.commit()
     return True
 
