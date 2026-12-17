@@ -12,6 +12,7 @@ from app import (
     admin,
     agents,
     bags,
+    businesses,
     connector,
     deals,
     home,
@@ -104,6 +105,7 @@ for module in (
     places,
     push,
     signin,
+    businesses,
 ):
     api.include_router(module.router)
 app.include_router(api)

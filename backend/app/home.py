@@ -92,6 +92,7 @@ def progress_row(deal: Deal, business: Business) -> dict:
         "deal_id": deal.id,
         "title": amount(deal.quantity, deal.listing),
         "other": other.name,
+        "other_id": other.id,
         "selling": selling,
         "step": step,
         "waiting": waiting,
@@ -185,6 +186,7 @@ def deal_row(deal: Deal, business: Business) -> dict:
         "quantity": deal.quantity,
         "unit": deal.listing.unit,
         "partner": other.name,
+        "partner_id": other.id,
         "role": role,
         "price_cents": deal.price_cents,
         "kg": deal.weight_kg,
@@ -204,6 +206,7 @@ def bag_row(bag: Bag, orders: list[BagOrder]) -> dict:
         "quantity": count,
         "unit": "bags",
         "partner": PUBLIC,
+        "partner_id": None,
         "role": "sold",
         "price_cents": bag.price_cents * count,
         "kg": round(BAG_KG * count, 2),
@@ -244,6 +247,7 @@ def partners_of(rows: list[dict]) -> list[dict]:
         partner = found.setdefault(
             row["partner"],
             {
+                "id": row["partner_id"],
                 "name": row["partner"],
                 "kind": other.kind if other else "public",
                 "face_url": None,
