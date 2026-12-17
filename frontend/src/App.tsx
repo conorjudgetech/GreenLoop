@@ -1,19 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, type ReactElement } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { api } from './api'
+import { RequireAuth } from './auth'
+import { Landing } from './screens/Landing'
+import { PublicListing } from './screens/Public'
 
-export default function App() {
-  const [status, setStatus] = useState("checking");
+const SIGNED_IN: [string, ReactElement][] = [
+]
 
-  useEffect(() => {
-    fetch("/api/health")
-      .then((response) => (response.ok ? "ok" : "down"))
-      .catch(() => "down")
-      .then(setStatus);
-  }, []);
-
+export function App() {
+  const { pathname } = useLocation()
+  useEffect(() => { api.seen(pathname).catch(() => undefined) }, [pathname])
   return (
-    <main>
-      <h1>GreenLoop</h1>
-      <p>API: {status}</p>
-    </main>
-  );
+    <Routes>
+      <Route path="/" element={<Landing />} />
+      <Route path="/p/:id" element={<PublicListing />} />
+      {SIGNED_IN.map(([path, screen]) => <Route key={path} path={path} element={<RequireAuth>{screen}</RequireAuth>} />)}
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
 }
