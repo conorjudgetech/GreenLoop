@@ -198,3 +198,11 @@ def test_no_rule_approves_a_reservation_of_what_an_assistant_listed(client, sign
     [listing] = db.scalars(select(Listing))
     r = client.post(f"/api/listings/{listing.id}/reserve", json={}, headers=farm.h)
     assert r.status_code == 201 and r.json()["seller_approved_at"] is None
+
+
+def test_words_with_no_amount_take_the_amount_the_seller_last_listed(client, grower, garden, db):
+    path = link_for(client, grower)
+    tool(client, path, "tell_greenloop", words=COMPOST)
+    tool(client, path, "tell_greenloop", words="Spent compost is full. Find a buyer for it.")
+    latest = db.scalars(select(Listing).order_by(Listing.created_at.desc())).first()
+    assert (latest.title, latest.quantity, latest.unit) == ("Spent mushroom compost", 40, "kg")

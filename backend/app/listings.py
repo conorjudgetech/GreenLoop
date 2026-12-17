@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Literal
 
@@ -28,6 +29,7 @@ router = APIRouter()
 PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 PHOTO_SIGNATURES = {"jpg": b"\xff\xd8\xff", "png": b"\x89PNG", "webp": b"RIFF"}
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
+DIGIT = re.compile(r"\d")
 
 
 def listing_out(listing: Listing, viewer: Business | None = None) -> dict:
@@ -75,6 +77,12 @@ def get_photo(photo_id: str, db: Session = Depends(get_db)):
     return Response(photo.data, media_type=photo.media_type, headers=headers)
 
 
+# See also: https://docs.sqlalchemy.org/en/20/tutorial/data_select.html#order-by
+def last_listing(db: Session, seller: Business, title: str) -> Listing | None:
+    query = select(Listing).where(Listing.seller_id == seller.id, Listing.title == title)
+    return db.scalar(query.order_by(Listing.created_at.desc()).limit(1))
+
+
 def make_drafts(
     db: Session,
     seller: Business,
@@ -113,6 +121,10 @@ def make_drafts(
             price_reason=why,
             prompt_version=ai.PROMPT_VERSION,
         )
+        before = last_listing(db, seller, item.title) if said and not DIGIT.search(said) else None
+        if before:
+            listing.quantity, listing.unit = before.quantity, before.unit
+            listing.weight_kg = before.weight_kg
         if 0 < (low + high) / 2 < 100 and listing.quantity > 1:
             low, high = low * listing.quantity, high * listing.quantity
             counted = amount(listing.quantity, listing)
