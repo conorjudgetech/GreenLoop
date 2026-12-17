@@ -1,6 +1,7 @@
 import importlib.util
 import io
 import json
+import subprocess
 import urllib.error
 from pathlib import Path
 
@@ -138,6 +139,12 @@ def test_the_business_must_be_named_by_email_or_id(network, monkeypatch):
         sender.main(["--weight", "2.1"])
 
 
+def test_the_unit_file_names_aines_cafe_by_email():
+    unit = (path.parent / "greenloop-sender.service").read_text()
+    assert "Environment=BUSINESS_EMAIL=aine@greenloop.example\n" in unit
+    assert unit.index("Environment=") < unit.index("EnvironmentFile=")
+
+
 def test_the_address_and_key_must_be_set(network, monkeypatch):
     monkeypatch.delenv("DEVICE_KEY")
     with pytest.raises(SystemExit, match="DEVICE_KEY"):
@@ -196,3 +203,49 @@ def test_a_sent_reading_lists_the_grounds_in_the_api(client, signup, monkeypatch
     candles = signup("Liberties Candle Co", "The Liberties")
     [seen] = client.get("/api/listings", headers=candles.h).json()
     assert (seen["title"], seen["status"]) == ("Spent coffee grounds", "live")
+
+
+def install(tmp_path, typed):
+    tools = tmp_path / "bin"
+    tools.mkdir(exist_ok=True)
+    (tools / "systemctl").write_text(f'#!/bin/sh\necho "$*" >> {tmp_path / "calls"}\n')
+    (tools / "systemctl").chmod(0o755)
+    env = {"PATH": f"{tools}:/usr/bin:/bin", "DESTDIR": str(tmp_path / "pi")}
+    return subprocess.run(
+        ["sh", str(path.parent / "install.sh")],
+        input=typed,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_installer_puts_the_sender_in_place_and_starts_it(tmp_path):
+    done = install(tmp_path, "https://greenloop.ie\nbin-key-1\n")
+    assert done.returncode == 0, done.stderr
+    settings_file = tmp_path / "pi/etc/greenloop-sender.env"
+    assert settings_file.read_text() == "GREENLOOP_API=https://greenloop.ie\nDEVICE_KEY=bin-key-1\n"
+    assert settings_file.stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "pi/opt/greenloop/sender.py").read_text() == path.read_text()
+    assert (tmp_path / "pi/etc/systemd/system/greenloop-sender.service").exists()
+    assert (tmp_path / "calls").read_text().split("\n")[:3] == [
+        "daemon-reload",
+        "enable greenloop-sender",
+        "restart greenloop-sender",
+    ]
+    assert "bin-key-1" not in done.stdout + done.stderr
+
+
+def test_installing_again_keeps_the_address_and_key_and_restarts(tmp_path):
+    install(tmp_path, "https://greenloop.ie\nbin-key-1\n")
+    done = install(tmp_path, "")
+    assert done.returncode == 0, done.stderr
+    assert "bin-key-1" in (tmp_path / "pi/etc/greenloop-sender.env").read_text()
+    assert (tmp_path / "calls").read_text().count("restart greenloop-sender") == 2
+
+
+def test_the_installer_writes_nothing_without_an_address_and_a_key(tmp_path):
+    done = install(tmp_path, "https://greenloop.ie\n\n")
+    assert done.returncode == 1 and "Both are needed" in done.stderr
+    assert not (tmp_path / "pi/etc/greenloop-sender.env").exists()
+    assert not (tmp_path / "calls").exists()

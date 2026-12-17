@@ -1,0 +1,18 @@
+[Unit]
+Description=GreenLoop bin scale sender
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Environment=BUSINESS_EMAIL=aine@greenloop.example
+# Source: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#EnvironmentFile=
+EnvironmentFile=/etc/greenloop-sender.env
+ExecStart=/usr/bin/python3 /opt/greenloop/sender.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
