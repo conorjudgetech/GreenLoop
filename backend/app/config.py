@@ -45,7 +45,7 @@ class Settings:
         self.stripe_secret_key = e.get("STRIPE_SECRET_KEY", "")
         self.stripe_webhook_secret = e.get("STRIPE_WEBHOOK_SECRET", "")
 
-        self.square_mode = e.get("SQUARE_MODE", "simulated")
+        self.square_mode = e.get("SQUARE_MODE") or "simulated"
         self.square_app_id = e.get("SQUARE_APP_ID", "")
         self.square_app_secret = e.get("SQUARE_APP_SECRET", "")
         self.square_base_url = e.get("SQUARE_BASE_URL", "https://connect.squareupsandbox.com")

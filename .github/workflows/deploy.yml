@@ -1,0 +1,275 @@
+name: deploy
+
+on:
+  # Source: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore
+  push:
+    branches: [deploy]
+  # Source: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch
+  workflow_dispatch:
+    inputs:
+      ai:
+        description: AI
+        type: choice
+        options: [simulated, live]
+        default: simulated
+      payments:
+        description: Payments
+        type: choice
+        options: [simulated, live]
+        default: simulated
+
+# Source: https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: deploy
+
+env:
+  GROUP: greenloop
+  ENVIRONMENT: greenloop-env
+  APP: greenloop
+  APP_IDENTITY: greenloop-app
+  AZURE_OPENAI_ENDPOINT: ${{ vars.AZURE_OPENAI_ENDPOINT }}
+  AZURE_OPENAI_DEPLOYMENT: ${{ vars.AZURE_OPENAI_DEPLOYMENT }}
+  AI_READ_ORDER: ${{ vars.AI_READ_ORDER || 'azure,gemini' }}
+  AI_MOVE_ORDER: ${{ vars.AI_MOVE_ORDER || 'azure,gemini' }}
+  PASSKEYS: ${{ vars.PASSKEYS || 'optional' }}
+  OPERATOR_EMAILS: ${{ vars.OPERATOR_EMAILS }}
+  GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+  MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+  SMTP_HOST: ${{ vars.SMTP_HOST }}
+  SMTP_PORT: ${{ vars.SMTP_PORT }}
+  SMTP_USER: ${{ vars.SMTP_USER }}
+  MAIL_FROM: ${{ vars.MAIL_FROM }}
+  SQUARE_MODE: ${{ vars.SQUARE_MODE }}
+  SQUARE_APP_ID: ${{ vars.SQUARE_APP_ID }}
+  # Source: https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration?view=azure-cli-latest#cli-configuration-values-and-environment-variables
+  AZURE_EXTENSION_USE_DYNAMIC_INSTALL: yes_without_prompt
+  AZURE_EXTENSION_RUN_AFTER_DYNAMIC_INSTALL: "true"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose the AI and payments
+        env:
+          # Source: https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#vars-context
+          AI: ${{ inputs.ai || vars.AI_MODE }}
+          PAYMENTS: ${{ inputs.payments || vars.PAYMENTS_MODE }}
+          CARELESS: ${{ vars.DEMO_CARELESS_SELLER }}
+        run: |
+          from_file() { sed -n "s/^$1=//p" deploy/modes.env | tail -1; }
+          AI="${AI:-$(from_file AI_MODE)}"
+          PAYMENTS="${PAYMENTS:-$(from_file PAYMENTS_MODE)}"
+          CARELESS="${CARELESS:-$(from_file DEMO_CARELESS_SELLER)}"
+          case "$AI" in
+            simulated|live) ai_mode="$AI" ;;
+            *) echo "::error::AI_MODE must be simulated or live, not $AI."; exit 1 ;;
+          esac
+          case "$PAYMENTS" in
+            simulated) payments_mode=simulated ;;
+            live|stripe) payments_mode=stripe ;;
+            *) echo "::error::PAYMENTS_MODE must be simulated or stripe, not $PAYMENTS."; exit 1 ;;
+          esac
+          case "$CARELESS" in
+            true|false) ;;
+            *) echo "::error::DEMO_CARELESS_SELLER must be true or false, not $CARELESS."; exit 1 ;;
+          esac
+          echo "AI: $ai_mode. Payments: $payments_mode. Careless seller: $CARELESS."
+          echo "AI: $ai_mode. Payments: $payments_mode. Careless seller: $CARELESS." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "AI_MODE=$ai_mode"
+            echo "PAYMENTS_MODE=$payments_mode"
+            echo "DEMO_CARELESS_SELLER=$CARELESS"
+          } >> "$GITHUB_ENV"
+
+      - name: Check the settings the way the app does
+        working-directory: backend
+        env:
+          ENV: production
+          DEMO_MODE: "true"
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          SQUARE_APP_SECRET: ${{ secrets.SQUARE_APP_SECRET }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+        run: |
+          python3 -c '
+          import sys
+          from app.config import Settings
+          problems = Settings().problems()
+          for problem in problems:
+              print(f"::error::{problem}")
+          sys.exit(1 if problems else 0)'
+
+      # Source: https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Find the registry and the app's identity
+        run: |
+          # Source: https://learn.microsoft.com/en-us/cli/azure/acr?view=azure-cli-latest#az-acr-list
+          registry=$(az acr list --resource-group "$GROUP" --query '[0].loginServer' -o tsv)
+          # Source: https://learn.microsoft.com/en-us/cli/azure/identity?view=azure-cli-latest#az-identity-show
+          identity_id=$(az identity show --resource-group "$GROUP" --name "$APP_IDENTITY" --query id -o tsv)
+          client_id=$(az identity show --resource-group "$GROUP" --name "$APP_IDENTITY" --query clientId -o tsv)
+          if [ -z "$registry" ]; then
+            echo "::error::No container registry in $GROUP. Run deploy/bootstrap.sh first."
+            exit 1
+          fi
+          {
+            echo "REGISTRY=$registry"
+            echo "IDENTITY_ID=$identity_id"
+            echo "IDENTITY_CLIENT_ID=$client_id"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the image and push it to the registry
+        run: |
+          # Source: https://learn.microsoft.com/en-us/cli/azure/acr?view=azure-cli-latest#az-acr-login
+          az acr login --name "${REGISTRY%%.*}"
+          docker build -t "$REGISTRY/greenloop:$GITHUB_SHA" .
+          docker push "$REGISTRY/greenloop:$GITHUB_SHA"
+
+      - name: Put the app on its domain when the DNS records are in place
+        env:
+          WANTED: ${{ vars.APP_HOST || 'greenloop.ie' }}
+        run: |
+          if [ "$WANTED" = "none" ]; then
+            echo "No domain, as the variable APP_HOST is none."
+            exit 0
+          fi
+          status=0
+          APP_HOST="$WANTED" bash deploy/domain.sh "$WANTED" > domain.out 2>&1 || status=$?
+          cat domain.out
+          {
+            echo '```'
+            cat domain.out
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -eq 0 ]; then
+            echo "APP_HOST=$WANTED" >> "$GITHUB_ENV"
+          fi
+
+      - name: Create or update the container app
+        id: app
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          DEVICE_KEY: ${{ secrets.DEVICE_KEY }}
+          RESET_KEY: ${{ secrets.RESET_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          SQUARE_APP_SECRET: ${{ secrets.SQUARE_APP_SECRET }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          GOPHR_API_KEY: ${{ secrets.GOPHR_API_KEY }}
+        run: |
+          image="$REGISTRY/greenloop:$GITHUB_SHA"
+          secrets=(database-url="$DATABASE_URL" jwt-secret="$JWT_SECRET" device-key="$DEVICE_KEY")
+          settings=(DEMO_MODE=true AI_MODE="$AI_MODE" PAYMENTS_MODE="$PAYMENTS_MODE"
+            DATABASE_URL=secretref:database-url JWT_SECRET=secretref:jwt-secret
+            DEVICE_KEY=secretref:device-key AZURE_CLIENT_ID="$IDENTITY_CLIENT_ID"
+            AI_READ_ORDER="$AI_READ_ORDER" AI_MOVE_ORDER="$AI_MOVE_ORDER"
+            DEMO_CARELESS_SELLER="$DEMO_CARELESS_SELLER" PASSKEYS="$PASSKEYS"
+            OPERATOR_EMAILS="$OPERATOR_EMAILS")
+          if [ -n "$AZURE_OPENAI_ENDPOINT" ] && [ -n "$AZURE_OPENAI_DEPLOYMENT" ]; then
+            settings+=(AZURE_OPENAI_ENDPOINT="$AZURE_OPENAI_ENDPOINT"
+              AZURE_OPENAI_DEPLOYMENT="$AZURE_OPENAI_DEPLOYMENT")
+          fi
+          if [ -n "$RESET_KEY" ]; then
+            secrets+=(reset-key="$RESET_KEY")
+            settings+=(RESET_KEY=secretref:reset-key)
+          fi
+          if [ -n "$GEMINI_API_KEY" ]; then
+            secrets+=(gemini-api-key="$GEMINI_API_KEY")
+            settings+=(GEMINI_API_KEY=secretref:gemini-api-key)
+          fi
+          if [ -n "$STRIPE_SECRET_KEY" ] && [ -n "$STRIPE_WEBHOOK_SECRET" ]; then
+            secrets+=(stripe-secret-key="$STRIPE_SECRET_KEY" stripe-webhook="$STRIPE_WEBHOOK_SECRET")
+            settings+=(STRIPE_SECRET_KEY=secretref:stripe-secret-key
+              STRIPE_WEBHOOK_SECRET=secretref:stripe-webhook)
+          fi
+          if [ -n "$SQUARE_MODE" ]; then
+            settings+=(SQUARE_MODE="$SQUARE_MODE")
+          fi
+          if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then
+            secrets+=(google-client-secret="$GOOGLE_CLIENT_SECRET")
+            settings+=(GOOGLE_CLIENT_ID="$GOOGLE_CLIENT_ID" GOOGLE_CLIENT_SECRET=secretref:google-client-secret)
+          fi
+          if [ -n "$MICROSOFT_CLIENT_ID" ] && [ -n "$MICROSOFT_CLIENT_SECRET" ]; then
+            secrets+=(microsoft-client-secret="$MICROSOFT_CLIENT_SECRET")
+            settings+=(MICROSOFT_CLIENT_ID="$MICROSOFT_CLIENT_ID" MICROSOFT_CLIENT_SECRET=secretref:microsoft-client-secret)
+          fi
+          if [ -n "$SMTP_HOST" ]; then
+            settings+=(SMTP_HOST="$SMTP_HOST" SMTP_USER="$SMTP_USER")
+            [ -n "$SMTP_PORT" ] && settings+=(SMTP_PORT="$SMTP_PORT")
+            [ -n "$MAIL_FROM" ] && settings+=(MAIL_FROM="$MAIL_FROM")
+            if [ -n "$SMTP_PASSWORD" ]; then
+              secrets+=(smtp-password="$SMTP_PASSWORD")
+              settings+=(SMTP_PASSWORD=secretref:smtp-password)
+            fi
+          fi
+          if [ -n "$SQUARE_APP_ID" ] && [ -n "$SQUARE_APP_SECRET" ]; then
+            secrets+=(square-app-secret="$SQUARE_APP_SECRET")
+            settings+=(SQUARE_APP_ID="$SQUARE_APP_ID" SQUARE_APP_SECRET=secretref:square-app-secret)
+          fi
+          if [ -n "$GOPHR_API_KEY" ]; then
+            secrets+=(gophr-api-key="$GOPHR_API_KEY")
+            settings+=(GOPHR_API_KEY=secretref:gophr-api-key)
+          fi
+          fqdn() {
+            # Source: https://learn.microsoft.com/en-us/rest/api/resource-manager/containerapps/container-apps/get
+            az containerapp show --resource-group "$GROUP" --name "$APP" \
+              --query properties.configuration.ingress.fqdn -o tsv
+          }
+          # Source: https://learn.microsoft.com/en-us/cli/azure/containerapp?view=azure-cli-latest#az-containerapp-show
+          if az containerapp show --resource-group "$GROUP" --name "$APP" >/dev/null 2>&1; then
+            address="https://${APP_HOST:-$(fqdn)}"
+            # Source: https://learn.microsoft.com/en-us/cli/azure/containerapp/secret?view=azure-cli-latest#az-containerapp-secret-set
+            az containerapp secret set --resource-group "$GROUP" --name "$APP" \
+              --secrets "${secrets[@]}" -o none
+            # Source: https://learn.microsoft.com/en-us/cli/azure/containerapp?view=azure-cli-latest#az-containerapp-update
+            az containerapp update --resource-group "$GROUP" --name "$APP" --image "$image" \
+              --min-replicas 1 --max-replicas 1 \
+              --replace-env-vars "${settings[@]}" PUBLIC_URL="$address" CORS_ORIGINS="$address" -o none
+          else
+            # Source: https://learn.microsoft.com/en-us/cli/azure/containerapp?view=azure-cli-latest#az-containerapp-create
+            az containerapp create --resource-group "$GROUP" --name "$APP" \
+              --environment "$ENVIRONMENT" --image "$image" \
+              --ingress external --target-port 8000 --min-replicas 1 --max-replicas 1 \
+              --cpu 0.5 --memory 1.0Gi \
+              --registry-server "$REGISTRY" --registry-identity "$IDENTITY_ID" \
+              --user-assigned "$IDENTITY_ID" \
+              --secrets "${secrets[@]}" --env-vars "${settings[@]}" -o none
+            address="https://${APP_HOST:-$(fqdn)}"
+            az containerapp update --resource-group "$GROUP" --name "$APP" \
+              --set-env-vars PUBLIC_URL="$address" CORS_ORIGINS="$address" -o none
+          fi
+          echo "address=$address" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the app to answer
+        env:
+          ADDRESS: ${{ steps.app.outputs.address }}
+        run: |
+          for _ in $(seq 60); do
+            if curl -fsS "$ADDRESS/api/health"; then
+              echo
+              echo "GreenLoop is at $ADDRESS"
+              echo "GreenLoop is at $ADDRESS" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::$ADDRESS did not answer within five minutes."
+          exit 1
