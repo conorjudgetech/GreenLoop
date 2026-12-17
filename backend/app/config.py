@@ -26,6 +26,7 @@ class Settings:
         self.operator_emails = {
             x.strip().lower() for x in e.get("OPERATOR_EMAILS", "").split(",") if x.strip()
         }
+        self.reset_key = e.get("RESET_KEY", "")
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
         self.passkeys = e.get("PASSKEYS", "optional")

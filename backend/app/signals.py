@@ -33,6 +33,7 @@ BAG_PRICE_CENTS = 200
 BAG_WORTH_CENTS = 600
 log = logging.getLogger("greenloop.signals")
 
+SQUARE_STAND_IN = "simulated-square-token"
 SIMULATED_SQUARE = {
     "items": [
         {"name": "Croissants", "category": "Bakery", "quantity": 8},
@@ -161,7 +162,7 @@ def square_callback(code: str = "", state: str = "", db: Session = Depends(get_d
             })
             token = grant["access_token"]
         else:
-            token = "simulated-square-token"
+            token = SQUARE_STAND_IN
     except (ApiError, httpx.HTTPError, KeyError):
         return RedirectResponse(f"{settings.public_url}/settings?square=failed", 303)
     connection = square_connection(db, business) or Connection(

@@ -12,8 +12,11 @@ from app.models import (
     AREAS,
     Bag,
     Business,
+    Connection,
     Deal,
+    Identity,
     Listing,
+    Passkey,
     Want,
     km_between,
 )
@@ -377,6 +380,103 @@ def test_seeding_from_the_command_line_twice_changes_nothing(db, command):
     assert counts(db) == seeded and seeded[0] == 26
 
 
+def test_reset_empties_the_database_and_seeds_it_again(client, db, signup, command):
+    command([])
+    seeded = counts(db)
+    signup("Ringsend Upholstery", "Ringsend")
+    assert command(["--reset"]) == "Emptied the database and seeded the demo businesses."
+    assert counts(db) == seeded
+    assert not db.scalar(select(Business).where(Business.name == "Ringsend Upholstery"))
+    assert login(client, "aine")["Authorization"].startswith("Bearer ")
+
+
+def test_reset_keeps_the_operator_and_how_they_sign_in(client, db, signup, command, monkeypatch):
+    command([])
+    me = signup("Conor Judge", "Stoneybatter", max_distance_km=7)
+    guest = signup("Ringsend Upholstery", "Ringsend")
+    monkeypatch.setattr(settings, "operator_emails", {me.email})
+    db.add(Identity(business_id=me.id, provider="google", subject="sub-1", email=me.email))
+    db.commit()
+    command(["--reset"])
+    db.expire_all()
+    assert client.get("/api/me", headers=me.h).json()["id"] == me.id
+    assert client.get("/api/rules", headers=me.h).json()["max_distance_km"] == 7
+    assert db.scalar(select(Identity.subject).where(Identity.business_id == me.id)) == "sub-1"
+    assert client.get("/api/me", headers=guest.h).status_code == 401
+    assert client.get("/api/admin", headers=me.h).status_code == 200
+
+
+def test_a_session_from_before_a_reset_still_works(client, command):
+    command([])
+    headers = login(client, "aine")
+    before = client.get("/api/me", headers=headers).json()["id"]
+    command(["--reset"])
+    assert client.get("/api/me", headers=headers).json()["id"] == before
+
+
+def test_reset_keeps_the_passkeys_of_the_demo_businesses_and_no_others(db, signup, command):
+    command([])
+    aine_id = db.scalar(select(Business.id).where(Business.email == "aine@greenloop.example"))
+    guest = signup("Ringsend Upholstery", "Ringsend")
+    for business_id, credential in ((aine_id, "on-the-ipad"), (guest.id, "on-a-phone")):
+        db.add(
+            Passkey(
+                business_id=business_id,
+                credential_id=credential,
+                public_key=b"key",
+                sign_count=3,
+                label="iPad",
+            )
+        )
+    db.commit()
+    command(["--reset"])
+    [kept] = db.scalars(select(Passkey)).all()
+    assert (kept.business_id, kept.credential_id, kept.public_key, kept.sign_count) == (
+        aine_id,
+        "on-the-ipad",
+        b"key",
+        3,
+    )
+    command(["--reset", "--forget-passkeys"])
+    assert db.scalars(select(Passkey)).all() == []
+
+
+def test_reset_keeps_what_an_owner_connected(db, command):
+    command([])
+    aine = db.scalar(select(Business).where(Business.email == "aine@greenloop.example"))
+    aine_id = aine.id
+    aine.stripe_account_id, aine.payouts_ready = "acct_test", True
+    mine = (Connection.business_id == aine_id,)
+    till = db.scalar(select(Connection).where(*mine, Connection.provider == "square"))
+    till.access_token = "a-token-from-square"
+    db.add(Connection(business_id=aine_id, provider="assistant", name="", access_token="a-hash"))
+    db.commit()
+    command(["--reset"])
+    db.expire_all()
+    links = db.scalars(select(Connection).where(*mine)).all()
+    assert {link.provider: link.access_token for link in links} == {
+        "bin": "",
+        "square": "a-token-from-square",
+        "assistant": "a-hash",
+    }
+    aine = db.get(Business, aine_id)
+    assert (aine.stripe_account_id, aine.payouts_ready) == ("acct_test", True)
+
+
+def test_a_bin_with_its_own_key_still_reports_after_a_reset(client, db, command):
+    command([])
+    aine = login(client, "aine")
+    body = {"kind": "bin", "name": "Bin 2"}
+    key = client.post("/api/connections/devices", json=body, headers=aine).json()["key"]
+    command(["--reset"])
+    db.expire_all()
+    reading = {"weight_kg": 2.1, "item": "Spent coffee grounds", "bin": "Bin 2"}
+    r = client.post("/api/devices/readings", json=reading, headers={"x-device-key": key})
+    assert r.status_code == 202
+    bins = select(Connection.name).where(Connection.provider == "bin").order_by(Connection.name)
+    assert db.scalars(bins).all() == ["Bin 1", "Bin 2"]
+
+
 def test_the_four_businesses_of_the_loop_collect_on_their_own_days(db, people):
     loop = ("aine", "grower", "farm", "workshop")
     rounds = {
@@ -385,6 +485,46 @@ def test_the_four_businesses_of_the_loop_collect_on_their_own_days(db, people):
     }
     assert len({rounds[handle] for handle in loop}) == 4
     assert rounds["grower"] == ("3", "16:00")
+
+
+def test_reset_puts_the_stand_in_till_back(db, command):
+    command([])
+    command(["--reset"])
+    tills = select(Connection.access_token).where(Connection.provider == "square")
+    assert db.scalars(tills).all() == ["simulated-square-token"]
+
+
+def test_the_bin_still_reaches_aine_by_email_after_a_reset(client, db, command, monkeypatch):
+    command([])
+    command(["--reset"])
+    monkeypatch.setattr(settings, "device_key", "bin-key-1")
+    reading = {
+        "business_email": "aine@greenloop.example",
+        "weight_kg": 2.1,
+        "item": "Spent coffee grounds",
+    }
+    r = client.post("/api/devices/readings", json=reading, headers={"x-device-key": "bin-key-1"})
+    assert r.status_code == 202
+    [card] = today(client, login(client, "aine"))["needs_you"]
+    assert card["listing"]["title"] == "Spent coffee grounds"
+
+
+def test_reset_refuses_a_production_database(db, signup, command, monkeypatch):
+    command([])
+    signup("Ringsend Upholstery", "Ringsend")
+    monkeypatch.setattr(settings, "env", "production")
+    with pytest.raises(SystemExit, match="DEMO_MODE"):
+        command(["--reset"])
+    assert db.scalar(select(Business).where(Business.name == "Ringsend Upholstery"))
+
+
+def test_reset_runs_in_production_in_demo_mode(db, signup, command, monkeypatch):
+    command([])
+    signup("Ringsend Upholstery", "Ringsend")
+    monkeypatch.setattr(settings, "env", "production")
+    monkeypatch.setattr(settings, "demo_mode", True)
+    command(["--reset"])
+    assert not db.scalar(select(Business).where(Business.name == "Ringsend Upholstery"))
 
 
 @pytest.fixture

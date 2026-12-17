@@ -4,13 +4,13 @@ import sys
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app import ai, auth, payments
+from app import ai, auth, payments, signals
 from app.bags import bag_times
 from app.config import settings
-from app.db import SessionLocal, utcnow
+from app.db import Base, SessionLocal, utcnow
 from app.deals import add_event
 from app.listings import make_drafts
 from app.models import (
@@ -19,7 +19,10 @@ from app.models import (
     Business,
     Connection,
     Deal,
+    Identity,
     Listing,
+    Passkey,
+    PushSubscription,
     Rules,
     Want,
 )
@@ -680,13 +683,75 @@ def seed(db: Session) -> bool:
         sold_bag(db, people["aine"], days_ago)
     db.add(
         Connection(
-            business_id=people["aine"].id, provider="square", access_token="simulated-square-token"
+            business_id=people["aine"].id, provider="square", access_token=signals.SQUARE_STAND_IN
         )
     )
     db.add(Connection(business_id=people["aine"].id, provider="bin", name="Bin 1", access_token=""))
     add_neighbours(db, password_hash)
     db.commit()
     return True
+
+
+def rows(db: Session, model) -> list[dict]:
+    return [
+        {column.key: getattr(row, column.key) for column in model.__table__.columns}
+        for row in db.scalars(select(model)).all()
+    ]
+
+
+def owner_made(link: dict) -> bool:
+    if link["provider"] in ("bin", "system"):
+        return link["access_token"] != ""
+    return link["provider"] == "assistant" or (
+        link["provider"] == "square" and link["access_token"] != signals.SQUARE_STAND_IN
+    )
+
+
+def reset(db: Session, forget_passkeys: bool = False) -> None:
+    passkeys = [] if forget_passkeys else rows(db, Passkey)
+    phones = rows(db, PushSubscription)
+    links = [link for link in rows(db, Connection) if owner_made(link)]
+    operators = [
+        row for row in rows(db, Business) if row["email"].lower() in settings.operator_emails
+    ]
+    theirs = {
+        model: [
+            row for row in rows(db, model) if row["business_id"] in {x["id"] for x in operators}
+        ]
+        for model in (Rules, Identity)
+    }
+    payouts = {
+        row["id"]: (row["stripe_account_id"], row["payouts_ready"])
+        for row in rows(db, Business)
+        if row["stripe_account_id"]
+    }
+    for table in reversed(Base.metadata.sorted_tables):
+        db.execute(table.delete())
+    db.commit()
+    db.expunge_all()
+    seed(db)
+    back = {row["id"] for row in operators if db.get(Business, row["id"]) is None}
+    db.add_all(Business(**row) for row in operators if row["id"] in back)
+    db.flush()
+    for model, saved in theirs.items():
+        db.add_all(model(**row) for row in saved if row["business_id"] in back)
+    db.flush()
+    db.add_all(Passkey(**row) for row in passkeys if db.get(Business, row["business_id"]))
+    db.add_all(PushSubscription(**row) for row in phones if db.get(Business, row["business_id"]))
+    kept = [link for link in links if db.get(Business, link["business_id"])]
+    for link in kept:
+        same = [
+            Connection.business_id == link["business_id"],
+            Connection.provider == link["provider"],
+        ]
+        if link["provider"] in ("bin", "system"):
+            same.append(Connection.name == link["name"])
+        db.execute(delete(Connection).where(*same))
+    db.add_all(Connection(**link) for link in kept)
+    for business_id, (account, ready) in payouts.items():
+        if business := db.get(Business, business_id):
+            business.stripe_account_id, business.payouts_ready = account, ready
+    db.commit()
 
 
 def main(argv: list[str] | None = None) -> str:
@@ -703,6 +768,7 @@ def main(argv: list[str] | None = None) -> str:
         note = " The Stripe key is not a test key, so the demo businesses have no card."
     with SessionLocal() as session:
         if args.reset:
+            reset(session, args.forget_passkeys)
             return "Emptied the database and seeded the demo businesses." + note
         made = seed(session)
     return ("Seeded the demo businesses." if made else "Already seeded; nothing changed.") + note
