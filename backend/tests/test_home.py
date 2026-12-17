@@ -150,6 +150,15 @@ def test_today_puts_a_deal_waiting_on_the_other_side_in_progress(client, agreed)
     assert row["waiting"] == "Waiting for Liberties Candle Co" and row["selling"]
 
 
+def test_today_moves_a_paid_deal_from_progress_to_collections(client, agreed):
+    aine, candles, deal_id = agreed
+    client.post(f"/api/deals/{deal_id}/approve", headers=aine.h)
+    client.post(f"/api/deals/{deal_id}/approve", headers=candles.h)
+    body = today(client, aine)
+    assert body["in_progress"] == []
+    assert body["collections"][0]["hand_over"][0]["deal_id"] == deal_id
+
+
 def test_today_lists_your_own_listings_and_requests(client, signup, listing):
     aine = signup()
     item = listing(aine, "4 chairs")["listing"]

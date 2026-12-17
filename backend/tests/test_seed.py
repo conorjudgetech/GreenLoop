@@ -45,6 +45,14 @@ def test_seeding_twice_changes_nothing(db, people):
     assert db.scalar(select(func.count(Business.id))) == 26
 
 
+def test_before_the_demo_nothing_needs_aine_and_her_handovers_are_done(client, people):
+    body = today(client, people["aine"])
+    assert body["needs_you"] == [] and body["suggestions"] == []
+    assert body["in_progress"] == [] and body["collections"] == []
+    assert body["start"]["show"] is False
+    assert today(client, people["grower"])["collections"] == []
+
+
 def test_the_four_owners_have_their_faces(client, people):
     faces = {who: client.get("/api/me", headers=people[who]).json()["face_url"] for who in people}
     assert faces == {
@@ -82,6 +90,24 @@ def fill_the_bin(client, monkeypatch, aine_id):
     reading = {"business_id": aine_id, "weight_kg": 2.1, "item": "Spent coffee grounds"}
     r = client.post("/api/devices/readings", json=reading, headers={"x-device-key": "bin-key-1"})
     assert r.status_code == 202
+
+
+def test_one_the_bin_fills_and_aine_approves_the_grounds_for_frank(client, db, people, monkeypatch):
+    aine = db.scalar(select(Business).where(Business.name == "Áine's Café"))
+    fill_the_bin(client, monkeypatch, aine.id)
+    [card] = today(client, people["aine"])["needs_you"]
+    assert (card["other"]["name"], card["price_cents"]) == ("Frank's Mushrooms", 0)
+    assert card["listing"]["origin"] == {"kind": "bin", "name": "Bin 1"}
+    assert card["listing"]["photo_url"] == "/seed/ph-grounds.jpg"
+    assert [step["text"] for step in card["steps"][:3]] == [
+        "From Bin 1, 2 kg spent coffee grounds",
+        "Frank's Mushrooms asked for coffee grounds",
+        "Free",
+    ]
+    assert today(client, people["grower"])["needs_you"] == []
+    client.post(f"/api/deals/{card['id']}/approve", headers=people["aine"])
+    [day] = today(client, people["grower"])["collections"]
+    assert [stop["name"] for stop in day["collect"]] == ["Áine's Café"]
 
 
 def test_the_history_of_a_bin_listing_names_the_bin_and_no_model(client, db, people, monkeypatch):
@@ -145,6 +171,81 @@ def boards_deal(client, aine):
         "max_price_cents": draft["limit_cents"],
     }
     return client.post("/api/wants", json=want, headers=aine).json()["deal_id"]
+
+
+def test_four_the_boards_are_agreed_inside_both_rules_and_paid_at_the_scan(client, people):
+    aine, workshop = people["aine"], people["workshop"]
+    deal_id = boards_deal(client, aine)
+    deal = client.get(f"/api/deals/{deal_id}", headers=aine).json()
+    assert summary(deal) == ("Seán's Workshop", 7200, "agreed")
+    assert deal["offers"] | {"moves": None} == {"count": 4, "blocked": 1, "moves": None}
+    assert deal["offers"]["moves"][1]["result"] == "Blocked by the rules of Seán's Workshop"
+    assert [step["text"] for step in deal["steps"][:3]] == [
+        "Seán's Workshop, 8 serving boards at €10",
+        "Your request, up to €10 each",
+        "€9 each",
+    ]
+    assert deal["steps"][0]["detail"] == [
+        "Listed by Seán's Workshop from a photo",
+        "Oak and ash offcuts, imperfect, €10 each",
+    ]
+    [card] = today(client, aine)["needs_you"]
+    assert card["id"] == deal_id
+    client.post(f"/api/deals/{deal_id}/approve", headers=workshop)
+    assert client.get(f"/api/deals/{deal_id}", headers=aine).json()["steps"][3]["text"] == (
+        "Seán's Workshop approved"
+    )
+    held = client.post(f"/api/deals/{deal_id}/approve", headers=aine).json()["deal"]
+    assert held["status"] == "paid"
+    code = client.get(f"/api/deals/{deal_id}/pass", headers=aine).json()["code"]
+    done = client.post(f"/api/deals/{deal_id}/scan", json={"code": code}, headers=workshop)
+    assert done.json()["status"] == "completed"
+    assert today(client, aine)["collections"] == []
+
+
+def test_the_loop_on_a_home_starts_with_only_her_own_pin(client, people):
+    body = client.get("/api/loop", headers=people["aine"]).json()
+    assert body["links"] == []
+    assert all(set(point) == {"lat", "lon"} for point in body["nearby"])
+
+
+def test_a_link_counts_every_past_handover_once_a_deal_is_open_again(client, people, monkeypatch):
+    aine = people["aine"]
+    reading = {
+        "business_email": "aine@greenloop.example",
+        "weight_kg": 2.1,
+        "item": "Spent coffee grounds",
+    }
+    monkeypatch.setattr(settings, "device_key", "bin-key")
+    client.post("/api/devices/readings", json=reading, headers={"X-Device-Key": "bin-key"})
+    [frank] = client.get("/api/loop", headers=aine).json()["links"]
+    assert (frank["name"], frank["handovers"], frank["distance_km"]) == (
+        "Frank's Mushrooms",
+        9,
+        2.7,
+    )
+    assert frank["face_url"] == "/seed/face-frank.jpg" and len(frank["open"]) == 1
+
+
+def test_a_deal_waiting_for_aine_is_an_open_link_to_a_business_new_to_her(client, people):
+    aine = people["aine"]
+    deal_id = boards_deal(client, aine)
+    links = {link["name"]: link for link in client.get("/api/loop", headers=aine).json()["links"]}
+    workshop = links["Seán's Workshop"]
+    assert (workshop["handovers"], workshop["gets"]) == (0, ["Serving boards"])
+    assert workshop["open"] == [
+        {
+            "deal_id": deal_id,
+            "title": "Serving boards",
+            "status": "agreed",
+            "needs_you": True,
+            "way": "gets",
+            "step": 3,
+        }
+    ]
+    assert workshop["done"] == []
+    other = client.get(f"/api/deals/{deal_id}", headers=aine).json()["other"]
+    assert (other["distance_km"], other["partner"]) == (2.3, False)
 
 
 def test_aines_activity_has_her_grounds_jars_and_croissant_bags(client, people):

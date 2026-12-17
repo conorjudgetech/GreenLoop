@@ -183,6 +183,47 @@ def test_words_longer_than_the_app_allows_are_turned_away_and_nothing_is_listed(
     assert db.scalars(select(Listing)).all() == []
 
 
+def test_today_lists_what_needs_the_owner(client, grower, garden):
+    path = link_for(client, garden)
+    assert tool(client, path, "today") == "Nothing needs you.\nNothing booked for collection."
+    tool(client, link_for(client, grower), "tell_greenloop", words=COMPOST)
+    assert tool(client, path, "today") == (
+        "Needs you:\n"
+        "Approve: 40 kg spent mushroom compost from Drumcondra Mushroom Co for free.\n"
+        "Listed: Drumcondra Mushroom Co, 40 kg spent mushroom compost free. "
+        "Matched: Your request, free only. Agreed: Free. Approved: needs you.\n"
+        "Nothing booked for collection."
+    )
+
+
+def test_today_lists_what_is_booked_for_collection(client, grower, garden, db):
+    tool(client, link_for(client, grower), "tell_greenloop", words=COMPOST)
+    [deal] = db.scalars(select(Deal))
+    for party in (grower, garden):
+        r = client.post(f"/api/deals/{deal.id}/approve", headers=party.h)
+        assert r.status_code == 200, r.text
+    said = tool(client, link_for(client, garden), "today").splitlines()
+    assert said[:2] == ["Nothing needs you.", "Booked for collection:"]
+    assert said[2].startswith("Collect 40 kg spent mushroom compost from Drumcondra Mushroom Co, ")
+
+
+def test_one_business_key_never_reaches_another_business_data(client, signup, grower, garden, db):
+    bakery = signup("Temple Bar Bakery", "Temple Bar")
+    grower_path, bakery_path = link_for(client, grower), link_for(client, bakery)
+    tool(client, grower_path, "tell_greenloop", words=COMPOST)
+    tool(client, bakery_path, "tell_greenloop", words="6 broken pallets")
+    tool(client, bakery_path, "tell_greenloop", words="We need serving boards")
+    sellers = {listing.title: listing.seller_id for listing in db.scalars(select(Listing))}
+    assert sellers == {"Spent mushroom compost": grower.id, "Broken pallets": bakery.id}
+    assert sorted(w.business_id for w in db.scalars(select(Want))) == sorted([garden.id, bakery.id])
+    assert tool(client, grower_path, "today").splitlines()[1] == (
+        "Approve: 40 kg spent mushroom compost to Phibsborough Garden for free."
+    )
+    assert tool(client, bakery_path, "today") == (
+        "Nothing needs you.\nNothing booked for collection."
+    )
+
+
 def test_a_request_to_another_host_is_refused(client, grower):
     path = link_for(client, grower)
     r = client.post(
@@ -191,6 +232,24 @@ def test_a_request_to_another_host_is_refused(client, grower):
         headers={**HEADERS, "Host": "elsewhere.example"},
     )
     assert r.status_code == 421
+
+
+def test_the_sdk_client_lists_and_calls_the_tools_through_the_link(client, grower):
+    path = link_for(client, grower)
+
+    async def use() -> tuple[list[str], str]:
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(transport=transport, base_url=settings.public_url) as http:
+            async with Client(
+                streamable_http_client(settings.public_url + path, http_client=http)
+            ) as mcp:
+                tools = await mcp.list_tools()
+                result = await mcp.call_tool("today", {})
+                return [t.title for t in tools.tools], result.content[0].text
+
+    titles, said = anyio.run(use)
+    assert titles == ["Tell GreenLoop", "Today"]
+    assert said == "Nothing needs you.\nNothing booked for collection."
 
 
 def test_today_gives_the_steps_of_what_needs_the_owner(client, grower, garden):

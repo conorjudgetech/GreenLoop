@@ -38,6 +38,12 @@ def read_words(
 def facts_for(db: Session, business: Business) -> dict:
     day = home.today(business=business, db=db)
     month = home.impact(period="month", business=business, db=db)
+    collections = [
+        f"{stop['title']} {way} {stop['name']} on {stop['pickup_at'][:16].replace('T', ' at ')}"
+        for group in day["collections"]
+        for way, stops in (("from", group["collect"]), ("to", group["hand_over"]))
+        for stop in stops
+    ]
     return {
         "business": business.name,
         "needs_you": [
@@ -45,6 +51,7 @@ def facts_for(db: Session, business: Business) -> dict:
         ]
         + [f"{s['item']} to list" for s in day["suggestions"]],
         "in_progress": [f"{r['title']}, {r['waiting'].lower()}" for r in day["in_progress"]],
+        "collections": collections,
         "listings": [f"{r['title']} ({r['status'].lower()})" for r in day["listings"]],
         "requests": [r["text"] for r in day["requests"]],
         "this_month": {

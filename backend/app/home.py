@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
@@ -11,7 +11,7 @@ from app import bags, signals
 from app.ai import DUBLIN
 from app.auth import current_business
 from app.db import get_db, utcnow
-from app.deals import amount, deal_out, expire_old, ready_for_handover
+from app.deals import amount, deal_out, expire_old, next_step, ready_for_handover
 from app.models import (
     OPEN_DEAL,
     Bag,
@@ -21,9 +21,13 @@ from app.models import (
     Listing,
     Signal,
     Want,
+    apart_km,
+    km_between,
+    place_of,
 )
 
 router = APIRouter()
+LATELY = timedelta(days=1)
 
 TCO2E_PER_SHORT_TON = {
     "food_beverage": 0.68,
@@ -52,6 +56,55 @@ def co2e_of(row: dict) -> float:
     return row["kg"] * co2e_per_kg(row["category"])
 
 
+# Source: https://en.wikipedia.org/wiki/Nearest_neighbour_algorithm
+def round_of(start: tuple[float, float], stops: list[dict]) -> tuple[list[dict], float]:
+    here, left, ordered, km = start, list(stops), [], 0.0
+    while left:
+        nearest = min(left, key=lambda stop: km_between(here, (stop["lat"], stop["lon"])))
+        left.remove(nearest)
+        km += km_between(here, (nearest["lat"], nearest["lon"]))
+        here = (nearest["lat"], nearest["lon"])
+        ordered.append(nearest)
+    if ordered:
+        km += km_between(here, start)
+    return ordered, round(km, 1)
+
+
+def collections_for(business: Business, deals: list[Deal]) -> list[dict]:
+    ready = [deal for deal in deals if deal.pickup_at and ready_for_handover(deal)]
+    recent = utcnow() - timedelta(days=1)
+    days: dict[str, dict] = {}
+    for deal in sorted(ready, key=lambda deal: deal.pickup_at):
+        collecting = deal.buyer_id == business.id
+        other = deal.seller if collecting else deal.buyer
+        lat, lon = place_of(other)
+        date = deal.pickup_at.astimezone(DUBLIN).date().isoformat()
+        day = days.setdefault(date, {"collect": [], "hand_over": []})
+        day["collect" if collecting else "hand_over"].append(
+            {
+                "deal_id": deal.id,
+                "title": amount(deal.quantity, deal.listing),
+                "name": other.name,
+                "other_id": other.id,
+                "area": other.area,
+                "lat": lat,
+                "lon": lon,
+                "weight_kg": deal.weight_kg,
+                "price_cents": deal.price_cents,
+                "pickup_at": deal.pickup_at.isoformat(),
+                "new": deal.created_at > recent,
+            }
+        )
+    out = []
+    for date, day in days.items():
+        stops, km = round_of(place_of(business), day["collect"])
+        kg = round(sum(stop["weight_kg"] for stop in stops), 1)
+        out.append(
+            {"day": date, "collect": stops, "km": km, "kg": kg, "hand_over": day["hand_over"]}
+        )
+    return out
+
+
 @router.get("/today")
 def today(business: Business = Depends(current_business), db: Session = Depends(get_db)):
     expire_old(db)
@@ -76,6 +129,7 @@ def today(business: Business = Depends(current_business), db: Session = Depends(
         ],
         "needs_you": [card for card in cards if card["needs_you"]],
         "in_progress": moving,
+        "collections": collections_for(business, deals),
         "listings": listing_rows(db, business, deals),
         "requests": request_rows(db, business, deals),
         "suggestions": [
@@ -167,6 +221,75 @@ def start_for(db: Session, business: Business, deals: list[Deal]) -> dict:
         "listed": db.scalar(listed) > 0,
         "asked": db.scalar(asked) > 0,
     }
+
+
+@router.get("/loop")
+def loop(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    def point(b: Business) -> dict:
+        lat, lon = place_of(b)
+        return {"lat": lat, "lon": lon}
+
+    mine = or_(Deal.seller_id == business.id, Deal.buyer_id == business.id)
+    query = select(Deal).where(mine, Deal.status.in_((*OPEN_DEAL, "completed")))
+    links: dict[str, dict] = {}
+    for deal in db.scalars(query.order_by(Deal.created_at)):
+        selling = deal.seller_id == business.id
+        other = deal.buyer if selling else deal.seller
+        link = links.setdefault(
+            other.id,
+            {
+                "id": other.id,
+                "name": other.name,
+                "area": other.area,
+                **point(other),
+                "face_url": other.face_url,
+                "distance_km": apart_km(business, other),
+                "handovers": 0,
+                "gives": [],
+                "gets": [],
+                "open": [],
+                "done": [],
+            },
+        )
+        side = link["gives" if selling else "gets"]
+        if deal.listing.title not in side:
+            side.append(deal.listing.title)
+        way = "gives" if selling else "gets"
+        if deal.status == "completed":
+            link["handovers"] += 1
+            lately = deal.completed_at > utcnow() - LATELY
+            link["recent"] = link.get("recent") or lately
+            if lately and way not in link["done"]:
+                link["done"].append(way)
+        else:
+            link["open"].append(
+                {
+                    "deal_id": deal.id,
+                    "title": deal.listing.title,
+                    "status": deal.status,
+                    "needs_you": next_step(deal, business) in ("approve", "pay"),
+                    "way": way,
+                    "step": 3 if deal.status == "agreed" else 4,
+                }
+            )
+    links = {key: link for key, link in links.items() if link["open"] or link.pop("recent", False)}
+    for link in links.values():
+        link.pop("recent", None)
+    others = select(Business).where(
+        Business.id != business.id, Business.deleted_at.is_(None), Business.kind != "individual"
+    )
+    reach = business.rules.max_distance_km
+    nearby = [
+        point(b) for b in db.scalars(others) if b.id not in links and apart_km(business, b) <= reach
+    ]
+    me = {
+        "id": business.id,
+        "name": business.name,
+        "area": business.area,
+        **point(business),
+        "face_url": business.face_url,
+    }
+    return {"me": me, "links": list(links.values()), "nearby": nearby}
 
 
 BAG_KG = 0.2

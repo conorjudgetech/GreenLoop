@@ -165,6 +165,10 @@ def summary(db: Session, business: Business) -> str:
     for deal, card in zip(needs, data["needs_you"], strict=True):
         lines.append(f"{steps[next_step(deal, business)]}: {deal_terms(deal, business)}.")
         lines.append(step_line(card["steps"]))
+    stops = [collection_line(stop, True) for day in data["collections"] for stop in day["collect"]]
+    stops += [collection_line(stop, False) for day in data["collections"]
+              for stop in day["hand_over"]]
+    lines += ["Booked for collection:", *stops] if stops else ["Nothing booked for collection."]
     return "\n".join(lines)
 
 
@@ -200,7 +204,7 @@ def tell_greenloop(words: str, ctx: Context) -> str:
 @server.tool(
     title="Today",
     description=(
-        "What needs the owner in GreenLoop. "
+        "What needs the owner in GreenLoop and what is booked for collection. "
         "Approvals stay in the GreenLoop app."
     ),
     annotations=ToolAnnotations(read_only_hint=True),

@@ -71,3 +71,17 @@ def test_a_business_page_needs_sign_in_and_a_business_still_here(client, signup)
     assert page(client, aine, "nobody").status_code == 404
     client.delete("/api/me", headers=gone.h)
     assert page(client, aine, gone.id).status_code == 404
+
+
+def test_home_and_activity_rows_carry_the_other_party_for_its_page(client, agreed):
+    aine, candles, deal_id = agreed
+    client.post(f"/api/deals/{deal_id}/approve", headers=aine.h)
+    [moving] = client.get("/api/today", headers=aine.h).json()["in_progress"]
+    assert moving["other_id"] == candles.id
+    client.post(f"/api/deals/{deal_id}/approve", headers=candles.h)
+    [day] = client.get("/api/today", headers=candles.h).json()["collections"]
+    assert day["collect"][0]["other_id"] == aine.id
+    complete(client, aine, candles, deal_id)
+    body = client.get("/api/impact", headers=aine.h).json()
+    assert body["history"][0]["partner_id"] == candles.id
+    assert body["partners"][0]["id"] == candles.id
