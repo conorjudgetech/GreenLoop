@@ -1,14 +1,18 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
 import pytest
 from sqlalchemy import func, select
 
 from app import ai
 from app.config import settings
 from app.models import (
+    Bag,
     Business,
     Deal,
     Listing,
 )
-from app.seed import PASSWORD, main, seed
+from app.seed import PASSWORD, add_bag, main, seed
 from tests.conftest import JPEG
 
 
@@ -58,6 +62,32 @@ def test_the_history_of_a_bin_listing_names_the_bin_and_no_model(client, db, peo
     assert said["drafted"] == "Drafted from the bin's reading."
 
 
+def test_two_franks_assistant_lists_the_compost_for_niamh_and_frank_approves(client, people):
+    url = client.post("/api/connections/assistant", headers=people["grower"]).json()["url"]
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "tell_greenloop",
+            "arguments": {"words": "40 kg of spent compost is full. Try to find a buyer for it."},
+        },
+    }
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-11-25",
+        "Host": "localhost:5301",
+    }
+    r = client.post(url.removeprefix(settings.public_url), json=body, headers=headers)
+    assert r.status_code == 200, r.text
+    [card] = today(client, people["grower"])["needs_you"]
+    assert summary(card) == ("Niamh's Urban Farm", 0, "agreed")
+    assert card["listing"]["origin"]["kind"] == "assistant"
+    assert card["listing"]["photo_url"] == "/seed/ph-compost.jpg"
+    assert card["steps"][1]["text"] == "Niamh's Urban Farm asked for mushroom compost"
+    assert today(client, people["farm"])["needs_you"] == []
+
+
 def test_three_one_photo_of_broken_pallets_goes_to_sean_for_free(client, people):
     farm = people["farm"]
     photo = {"photo": ("6-broken-pallets.jpg", JPEG, "image/jpeg")}
@@ -85,12 +115,55 @@ def boards_deal(client, aine):
     return client.post("/api/wants", json=want, headers=aine).json()["deal_id"]
 
 
+def test_aines_activity_has_her_grounds_jars_and_croissant_bags(client, people):
+    body = client.get("/api/impact", headers=people["aine"]).json()
+    partners = {p["name"]: (p["count"], p["kg"]) for p in body["partners"]}
+    assert partners == {
+        "Frank's Mushrooms": (9, 18),
+        "Finch and Marrow Deli": (1, 7.5),
+        "The public": (3, 2.4),
+    }
+    assert (body["completed"], body["euro_reclaimed_cents"]) == (13, 2400)
+    assert {row["role"] for row in body["history"]} == {"given", "sold"}
+    assert body["by_item"][0]["item"] == "Spent coffee grounds"
+
+
+def test_aines_cafe_has_no_open_bag_until_her_till_finds_croissants(client, people):
+    assert client.get("/api/public/bags").json() == []
+    mine = client.get("/api/bags", headers=people["aine"]).json()
+    assert sorted(b["collected"] for b in mine) == [4, 4, 4]
+
+
 def test_aines_till_and_bin_are_connected(client, people):
     found = client.get("/api/connections", headers=people["aine"]).json()
     assert sorted((c["provider"], c["name"]) for c in found) == [("bin", "Bin 1"), ("square", "")]
 
 
+def test_the_seeded_bag_is_collected_this_evening_or_tomorrow_in_dublin(db, signup):
+    cafe = db.get(Business, signup().id)
+    noon = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+    today = add_bag(db, cafe, noon)
+    late = add_bag(db, cafe, datetime(2026, 12, 8, 18, 30, tzinfo=UTC))
+    assert (today.collect_from, today.collect_to) == (
+        datetime(2026, 12, 8, 17, 30, tzinfo=UTC),
+        datetime(2026, 12, 8, 18, 0, tzinfo=UTC),
+    )
+    assert late.collect_from == datetime(2026, 12, 9, 17, 30, tzinfo=UTC)
+    summer = add_bag(db, cafe, datetime(2026, 7, 1, 9, 0, tzinfo=UTC))
+    assert summer.collect_from == datetime(2026, 7, 1, 16, 30, tzinfo=UTC)
+    assert (today.price_cents, today.worth_cents, today.quantity) == (200, 600, 4)
+
+
 DEMO_CATEGORIES = {"food_beverage", "horticulture_organic", "raw_materials", "furniture_equipment"}
+
+
+def test_every_seeded_picture_is_in_the_web_app(db, people):
+    public = Path(__file__).resolve().parents[2] / "frontend" / "public"
+    photos = {x.photo_url for x in db.scalars(select(Listing)).all() if x.photo_url}
+    photos |= {x.photo_url for x in db.scalars(select(Bag)).all()}
+    photos |= {x.face_url for x in db.scalars(select(Business)).all() if x.face_url}
+    assert {"/seed/ph-croissants.jpg", "/seed/face-sean.jpg"} <= photos
+    assert all((public / photo.lstrip("/")).is_file() for photo in photos)
 
 
 @pytest.fixture
@@ -102,6 +175,27 @@ def command(monkeypatch):
 
 def counts(db):
     return [db.scalar(select(func.count(table.id))) for table in (Business, Listing, Deal)]
+
+
+def test_the_operator_page_counts_the_seeded_deals_as_agreed_by_agents(
+    client, db, people, monkeypatch
+):
+    monkeypatch.setattr(settings, "operator_emails", {"aine@greenloop.example"})
+    agents = client.get("/api/admin", headers=people["aine"]).json()["agents"]
+    by_agents = select(func.count()).select_from(Deal).where(Deal.mode == "agent")
+    assert agents["deals"] == db.scalar(by_agents) > 0
+    assert agents["moves_per_deal"] == 2
+
+
+def test_a_seeded_past_deal_shows_its_two_offers(client, db, people):
+    done = select(Deal.id).where(Deal.status == "completed", Deal.mode == "agent").limit(1)
+    deal = db.get(Deal, db.scalar(done))
+    seller = db.get(Business, deal.seller_id)
+    headers = login(client, seller.email.split("@")[0])
+    offers = client.get(f"/api/deals/{deal.id}", headers=headers).json()["offers"]
+    assert (offers["count"], offers["blocked"]) == (2, 0)
+    assert [move["action"] for move in offers["moves"]] == ["Offer", "Accept"]
+    assert offers["moves"][1]["result"] == "Agreed"
 
 
 def test_seeding_asks_no_model_when_the_ai_is_live(db, monkeypatch):

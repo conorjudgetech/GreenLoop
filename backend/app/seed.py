@@ -1,18 +1,24 @@
 import argparse
+import secrets
 import sys
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import ai, auth, payments
+from app.bags import bag_times
 from app.config import settings
 from app.db import SessionLocal, utcnow
+from app.deals import add_event
 from app.listings import make_drafts
 from app.models import (
+    Bag,
+    BagOrder,
     Business,
     Connection,
+    Deal,
     Listing,
     Rules,
     Want,
@@ -159,6 +165,15 @@ LIVE = [
         {"quantity": 30, "unit": "pieces", "price_cents": 0, "photo_url": "/seed/ph-jars.jpg"},
     ),
 ]
+DONE = [
+    *[
+        ("aine", "grower", "2 kg spent coffee grounds", 0, 2 + 7 * week, "/seed/ph-grounds.jpg")
+        for week in range(9)
+    ],
+    ("aine", "deli", "30 glass jars", 0, 19, "/seed/ph-jars.jpg"),
+    ("grower", "farm", "40 kg spent mushroom compost", 0, 20, "/seed/ph-compost.jpg"),
+]
+BAGS_SOLD = [3, 10, 17]
 
 
 def seeded_id(handle: str) -> str:
@@ -174,6 +189,95 @@ def add_listing(
     listing.status = status
     listing.created_at = listing.published_at = utcnow() - timedelta(days=days_ago)
     return listing
+
+
+def past_deal(
+    db: Session,
+    listing: Listing,
+    buyer: Business,
+    price: int,
+    days_ago: float,
+    status: str,
+    mode: str = "manual",
+) -> Deal:
+    at = utcnow() - timedelta(days=days_ago)
+    deal = Deal(
+        listing_id=listing.id,
+        seller_id=listing.seller_id,
+        buyer_id=buyer.id,
+        mode=mode,
+        quantity=listing.quantity,
+        price_cents=price,
+        weight_kg=listing.weight_kg,
+        status=status,
+        created_at=at,
+        seller_approved_at=at,
+        buyer_approved_at=at,
+        payment_ref="sim_seed" if price else None,
+        pass_code="4821",
+        pickup_at=(at + timedelta(days=1)).astimezone(ai.DUBLIN).replace(hour=11, minute=0),
+    )
+    db.add(deal)
+    db.flush()
+    what = f"{listing.title.lower()} {'for free' if price == 0 else 'for ' + ai.euro(price)}"
+    move = {"price_cents": price, "quantity": listing.quantity, "pickup_at": None, "message": ""}
+    talked = [
+        ("buyer_agent", "offer", f"Asked for {what}.", {"action": "offer", **move}),
+        ("seller_agent", "accepted", f"Accepted {what}.", {"action": "accept", **move}),
+        ("buyer", "approved", f"Approved by {buyer.name}.", {}),
+    ]
+    reserved = [("buyer", "approved", f"Reserved {what}.", {})]
+    steps = [
+        *(talked if mode == "agent" else reserved),
+        ("seller", "approved", f"Approved by {listing.seller.name}.", {}),
+    ]
+    if price:
+        steps.append(("system", "paid", f"{ai.euro(price)} held on the buyer's card.", {}))
+    if status == "completed":
+        deal.completed_at = at + timedelta(days=1)
+        steps.append(("seller", "handed_over", "Handed over and scanned.", {}))
+    for minutes, (actor, kind, text, data) in enumerate(steps):
+        event = add_event(db, deal, actor, kind, text, **data)
+        event.at = at + timedelta(minutes=minutes * 20)
+    return deal
+
+
+def add_bag(db: Session, cafe: Business, now: datetime | None = None, days_ago: int = 0) -> Bag:
+    start, end = bag_times(now, days_ago)
+    bag = Bag(
+        business_id=cafe.id,
+        title="Croissant bag",
+        price_cents=200,
+        worth_cents=600,
+        quantity=4,
+        collect_from=start,
+        collect_to=end,
+        photo_url="/seed/ph-croissants.jpg",
+    )
+    db.add(bag)
+    return bag
+
+
+def sold_bag(db: Session, cafe: Business, days_ago: int) -> None:
+    bag = add_bag(db, cafe, days_ago=days_ago)
+    bag.status = "closed"
+    bag.created_at = bag.collect_from - timedelta(hours=1)
+    db.flush()
+    for n in range(bag.quantity):
+        paid = bag.collect_from - timedelta(minutes=50 - n * 10)
+        db.add(
+            BagOrder(
+                bag_id=bag.id,
+                email=f"neighbour{n + 1}@example.ie",
+                code=f"{n + 1:04d}",
+                status="collected",
+                payment_ref="sim_seed",
+                token=secrets.token_urlsafe(24),
+                created_at=paid,
+                paid_at=paid,
+                collected_at=bag.collect_from + timedelta(minutes=5 + n * 5),
+            )
+        )
 
 
 def seed(db: Session) -> bool:
@@ -210,6 +314,13 @@ def seed(db: Session) -> bool:
         people[handle] = business
     for handle, text, days_ago, changes in LIVE:
         add_listing(db, people[handle], text, "live", days_ago, **changes)
+    for seller, buyer, text, each, days_ago, photo in DONE:
+        listing = add_listing(db, people[seller], text, "closed", days_ago, photo_url=photo)
+        past_deal(
+            db, listing, people[buyer], each * listing.quantity, days_ago, "completed", mode="agent"
+        )
+    for days_ago in BAGS_SOLD:
+        sold_bag(db, people["aine"], days_ago)
     db.add(
         Connection(
             business_id=people["aine"].id, provider="square", access_token="simulated-square-token"
