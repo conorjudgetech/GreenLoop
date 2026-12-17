@@ -23,6 +23,9 @@ class Settings:
         self.google_client_secret = e.get("GOOGLE_CLIENT_SECRET", "")
         self.microsoft_client_id = e.get("MICROSOFT_CLIENT_ID", "")
         self.microsoft_client_secret = e.get("MICROSOFT_CLIENT_SECRET", "")
+        self.operator_emails = {
+            x.strip().lower() for x in e.get("OPERATOR_EMAILS", "").split(",") if x.strip()
+        }
         # Source: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt
         self.bcrypt_rounds = int(e.get("BCRYPT_ROUNDS", "12"))
         self.passkeys = e.get("PASSKEYS", "optional")

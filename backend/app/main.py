@@ -9,6 +9,7 @@ from starlette.exceptions import HTTPException
 
 from app import (
     account,
+    admin,
     agents,
     bags,
     connector,
@@ -88,6 +89,7 @@ def health():
 
 for module in (
     account,
+    admin,
     listings,
     wants,
     agents,

@@ -3,9 +3,11 @@ from types import SimpleNamespace as NS
 
 import pytest
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app import ai
 from app.config import settings
+from app.models import ModelCall
 
 
 class Reply(BaseModel):
@@ -97,9 +99,35 @@ def test_next_pickup_is_the_next_of_the_buyers_days_at_its_time():
     assert ai.next_pickup(monday, days="0", at="08:00").astimezone(ai.DUBLIN).day == 21
 
 
+def test_ask_falls_back_to_the_second_model(monkeypatch, live_mode):
+    fake_providers(monkeypatch, RuntimeError("down"), '```json\n{"text": "Hello"}\n```')
+    answer, model = ai.ask("Write", Reply)
+    assert answer.text == "Hello" and model == "model-1"
+
+
+def test_each_model_call_is_kept_with_its_tokens_and_whether_it_worked(db, monkeypatch, live_mode):
+    fake_providers(monkeypatch, "not json", '{"text": "Hello"}')
+    ai.ask("Write", Reply, (b"\xff\xd8", "image/jpeg"))
+    kept = sorted(
+        (call.model, call.ok, call.kind, call.input_tokens, call.output_tokens)
+        for call in db.scalars(select(ModelCall))
+    )
+    assert kept == [
+        ("model-0", False, "Reply photo", 7, 3),
+        ("model-1", True, "Reply photo", 7, 3),
+    ]
+
+
 def test_ask_returns_none_when_no_answer_is_valid(monkeypatch, live_mode):
     fake_providers(monkeypatch, "not json", '{"wrong": 1}')
     assert ai.ask("Write", Reply) == (None, "")
+
+
+def test_live_draft_uses_the_model_answer(monkeypatch, live_mode):
+    answer = '{"items": [{"title": "Mugs", "category": "other", "quantity": 4, "weight_kg": 1}]}'
+    fake_providers(monkeypatch, answer)
+    items, model = ai.draft("mugs", None)
+    assert (items[0].title, model) == ("Mugs", "model-0")
 
 
 def test_live_draft_falls_back_to_simulated_when_models_fail(monkeypatch, live_mode):
@@ -116,6 +144,29 @@ def test_a_draft_the_stand_in_made_is_priced_by_the_stand_in(
     [item] = r.json()["drafts"]
     assert (item["ai_model"], item["price_cents"]) == (ai.SIMULATED, 500)
     assert len(calls) == 1
+
+
+def test_a_draft_a_model_made_is_priced_by_a_model(client, signup, monkeypatch, live_mode):
+    items = '{"items": [{"title": "Mugs", "category": "other", "quantity": 4, "weight_kg": 1}]}'
+    fake_providers(monkeypatch, items, '{"low_cents": 700, "high_cents": 900}')
+    r = client.post("/api/listings/draft", data={"text": "mugs"}, headers=signup().h)
+    [item] = r.json()["drafts"]
+    assert (item["ai_model"], item["price_cents"]) == ("model-0", 800)
+
+
+def test_a_price_in_the_owners_words_wins_and_no_model_is_asked_for_one(
+    client, signup, monkeypatch, live_mode
+):
+    items = (
+        '{"items": [{"title": "Broken pallets", "category": "raw_materials", "quantity": 6,'
+        ' "weight_kg": 70}]}'
+    )
+    calls = fake_providers(monkeypatch, items, '{"low_cents": 700, "high_cents": 900}')
+    r = client.post(
+        "/api/listings/draft", data={"text": "6 broken pallets, €3 each"}, headers=signup().h
+    )
+    [item] = r.json()["drafts"]
+    assert (item["ai_model"], item["price_cents"], len(calls)) == ("model-0", 300, 1)
 
 
 def test_invalid_live_agent_move_becomes_walk_away(monkeypatch, live_mode):
@@ -207,6 +258,20 @@ def fake_azure(monkeypatch, reply):
     return sent
 
 
+def test_azure_asks_for_strict_structured_output_with_the_photo(monkeypatch, both_models):
+    sent = fake_azure(monkeypatch, '{"text": "Hello"}')
+    assert ai.ask_azure("Write", Reply, (b"\xff\xd8", "image/jpeg")) == ('{"text": "Hello"}', 12, 5)
+    assert sent["model"] == "gpt-4.1-mini" and sent["timeout"] == ai.TIMEOUT_SECONDS
+    assert sent["response_format"]["json_schema"]["strict"] is True
+    assert sent["response_format"]["json_schema"]["schema"]["required"] == ["text"]
+    system, user = sent["messages"]
+    assert system == {"role": "system", "content": ai.SYSTEM}
+    assert user["content"][1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/jpeg;base64,/9g="},
+    }
+
+
 def test_azure_without_a_photo_sends_only_the_words(monkeypatch, both_models):
     sent = fake_azure(monkeypatch, "{}")
     ai.ask_azure("Write", Reply, None)
@@ -229,6 +294,57 @@ def test_the_azure_client_uses_the_v1_endpoint_with_a_timeout_and_no_retries(
     ai.azure_client.cache_clear()
     assert str(client.base_url) == "https://greenloop.openai.azure.com/openai/v1/"
     assert (client.timeout, client.max_retries) == (ai.TIMEOUT_SECONDS, 0)
+
+
+def test_gemini_asks_for_json_from_the_same_schema_with_the_photo(monkeypatch, both_models):
+    from google import genai
+
+    sent = {}
+
+    class Client:
+        def __init__(self, api_key, http_options):
+            sent.update(api_key=api_key, timeout=http_options.timeout)
+            self.models = NS(
+                generate_content=lambda **kwargs: (
+                    sent.update(kwargs)
+                    or NS(
+                        text='{"text": "Hello"}',
+                        usage_metadata=NS(
+                            prompt_token_count=20, candidates_token_count=6, thoughts_token_count=4
+                        ),
+                    )
+                )
+            )
+
+    monkeypatch.setattr(genai, "Client", Client)
+    assert ai.ask_gemini("Write", Reply, (b"\xff\xd8", "image/jpeg")) == (
+        '{"text": "Hello"}',
+        20,
+        10,
+    )
+    assert (sent["api_key"], sent["timeout"], sent["model"]) == (
+        "gemini-key",
+        ai.TIMEOUT_SECONDS * 1000,
+        "gemini-3.8-flash",
+    )
+    config = sent["config"]
+    assert config.response_mime_type == "application/json"
+    assert config.response_json_schema == ai.reply_schema(Reply.model_json_schema())
+    image, prompt = sent["contents"]
+    assert (image.inline_data.mime_type, prompt) == ("image/jpeg", "Write")
+
+
+def test_a_failed_azure_answer_falls_to_gemini(monkeypatch, live_mode, both_models):
+    monkeypatch.setattr(
+        ai,
+        "CALLS",
+        {
+            "azure": lambda p, s, i: ('{"text": ""}', 0, 0),
+            "gemini": lambda p, s, i: ('{"text": "From Gemini"}', 0, 0),
+        },
+    )
+    answer, model = ai.ask("Write", Reply)
+    assert (answer.text, model) == ("From Gemini", "gemini-3.8-flash")
 
 
 def seller_talk(history_length=1, feedback=None):
@@ -304,6 +420,16 @@ def test_a_blocked_agent_is_asked_again_even_when_the_terms_fit(monkeypatch, liv
     prompts = fake_providers(monkeypatch, '{"action": "walk_away"}')
     ai.agent_move({**seller_talk(feedback="Blocked."), "floor_cents_each": 400})
     assert len(prompts) == 1
+
+
+def test_only_a_buyer_opening_a_talk_is_told_to_open_low(monkeypatch, live_mode):
+    prompts = fake_providers(monkeypatch, *['{"action": "walk_away"}'] * 4)
+    buyer = {**seller_talk(history_length=0), "side": "buyer"}
+    ai.agent_move(buyer)
+    ai.agent_move({**buyer, "fixed_price": True})
+    ai.agent_move({**seller_talk(), "side": "buyer"})
+    ai.agent_move(seller_talk(history_length=0))
+    assert [ai.OPEN_LOW in prompt for prompt in prompts] == [True, False, False, False]
 
 
 def test_the_careless_line_is_only_for_the_seller_first_reply(monkeypatch, live_mode):

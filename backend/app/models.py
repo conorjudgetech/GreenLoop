@@ -349,6 +349,25 @@ class Identity(Base):
     created_at: Mapped[datetime] = created_column()
 
 
+class ModelCall(Base):
+    __tablename__ = "model_calls"
+    id: Mapped[str] = id_column()
+    kind: Mapped[str] = mapped_column(String(30))
+    model: Mapped[str] = mapped_column(String(60))
+    ok: Mapped[bool] = mapped_column(Boolean)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = created_column()
+
+
+class PageView(Base):
+    __tablename__ = "page_views"
+    id: Mapped[str] = id_column()
+    path: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = created_column()
+
+
 class Mail(Base):
     __tablename__ = "outbox"
     id: Mapped[str] = id_column()

@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from typing import Literal
@@ -11,8 +12,8 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 
 from app.config import model_names, settings
-from app.db import utcnow
-from app.models import CATEGORIES, CONDITIONS, Category, Condition
+from app.db import SessionLocal, utcnow
+from app.models import CATEGORIES, CONDITIONS, Category, Condition, ModelCall
 
 PROMPT_VERSION = "lean-3"
 SIMILAR = "Based on similar items listed on GreenLoop."
@@ -136,7 +137,10 @@ def azure_client():
     return OpenAI(base_url=endpoint, api_key=azure_key(), timeout=TIMEOUT_SECONDS, max_retries=0)
 
 
-def ask_azure(prompt: str, schema: type[BaseModel], image: tuple[bytes, str] | None) -> str:
+Answer = tuple[str, int, int]
+
+
+def ask_azure(prompt: str, schema: type[BaseModel], image: tuple[bytes, str] | None) -> Answer:
     content: list[dict] = [{"type": "text", "text": prompt}]
     if image:
         data = base64.b64encode(image[0]).decode()
@@ -157,10 +161,12 @@ def ask_azure(prompt: str, schema: type[BaseModel], image: tuple[bytes, str] | N
         },
         timeout=TIMEOUT_SECONDS,
     )
-    return response.choices[0].message.content or ""
+    used = response.usage
+    tokens = (used.prompt_tokens, used.completion_tokens) if used else (0, 0)
+    return response.choices[0].message.content or "", *tokens
 
 
-def ask_gemini(prompt: str, schema: type[BaseModel], image: tuple[bytes, str] | None) -> str:
+def ask_gemini(prompt: str, schema: type[BaseModel], image: tuple[bytes, str] | None) -> Answer:
     from google import genai
     from google.genai import types
 
@@ -180,7 +186,11 @@ def ask_gemini(prompt: str, schema: type[BaseModel], image: tuple[bytes, str] | 
     response = client.models.generate_content(
         model=GEMINI, contents=[*parts, prompt], config=config
     )
-    return response.text or ""
+    # Source: https://ai.google.dev/api/generate-content#UsageMetadata
+    used = response.usage_metadata
+    read = (used.prompt_token_count or 0) if used else 0
+    wrote = ((used.candidates_token_count or 0) + (used.thoughts_token_count or 0)) if used else 0
+    return response.text or "", read, wrote
 
 
 CALLS = {"azure": ask_azure, "gemini": ask_gemini}
@@ -196,16 +206,41 @@ def providers(order: str):
             yield label(name), CALLS[name]
 
 
+def record(kind: str, model: str, ok: bool, used: tuple[int, int], started: float) -> None:
+    ms = round((time.monotonic() - started) * 1000)
+    try:
+        with SessionLocal() as db:
+            db.add(
+                ModelCall(
+                    kind=kind,
+                    model=model,
+                    ok=ok,
+                    input_tokens=used[0],
+                    output_tokens=used[1],
+                    ms=ms,
+                )
+            )
+            db.commit()
+    except Exception as exc:
+        log.warning("Could not record a model call: %s", type(exc).__name__)
+
+
 def ask[T: BaseModel](
     prompt: str, schema: type[T], image: tuple[bytes, str] | None = None, order: str = ""
 ) -> tuple[T | None, str]:
+    kind = f"{schema.__name__} photo" if image else schema.__name__
     for model, call in providers(order or settings.ai_read_order):
+        started, used = time.monotonic(), (0, 0)
         try:
-            text = call(prompt, schema, image).strip()
-            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-            return schema.model_validate_json(text), model
+            text, *used = call(prompt, schema, image)
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+            answer = schema.model_validate_json(text)
         except Exception as exc:
             log.warning("AI call to %s failed: %s", model, type(exc).__name__)
+            record(kind, model, False, tuple(used), started)
+            continue
+        record(kind, model, True, tuple(used), started)
+        return answer, model
     return None, ""
 
 

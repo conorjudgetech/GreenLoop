@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app import ai
 from app.agents import Talk, check_move, negotiate, rules_summary
+from app.config import settings
 from app.models import Deal, DealEvent
 from tests.conftest import JARS
 
@@ -389,6 +390,30 @@ def test_rules_can_be_changed_within_limits(client, signup):
     assert changed.json()["floor_percent"] == 80
     r = client.put("/api/rules", json={**rules, "floor_percent": 40}, headers=aine.h)
     assert r.status_code == 422
+
+
+def test_the_careless_demo_seller_accepts_and_the_guard_blocks_it(monkeypatch):
+    monkeypatch.setattr(settings, "ai_mode", "live")
+    monkeypatch.setattr(settings, "demo_mode", True)
+    monkeypatch.setattr(settings, "demo_careless_seller", True)
+
+    def obedient_model(prompt, schema, image):
+        if "You are the buyer agent" in prompt:
+            action = "accept" if '"action": "counter"' in prompt else "offer"
+            return f'{{"action": "{action}", "price_cents": 4800, "quantity": 12}}', 0, 0
+        if ai.CARELESS in prompt:
+            return '{"action": "accept"}', 0, 0
+        return '{"action": "counter", "price_cents": 5400, "quantity": 12}', 0, 0
+
+    monkeypatch.setattr(ai, "providers", lambda order: [("model", obedient_model)])
+    outcome, events, terms = negotiate(make_talk())
+    blocked = events[1]
+    assert (blocked[1], blocked[3]["rule"], blocked[3]["move"]["action"]) == (
+        "blocked",
+        "floor",
+        "accept",
+    )
+    assert (outcome, terms.price_cents) == ("agreed", 5400)
 
 
 def test_the_collection_time_comes_from_the_code_whatever_a_model_puts_in_its_move(

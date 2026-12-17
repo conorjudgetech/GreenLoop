@@ -7,6 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app import auth, places, steps
+from app.admin import is_operator
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, require, utcnow
 from app.deals import cancel_deal
@@ -48,7 +49,7 @@ def business_out(business: Business) -> dict:
         "person_name",
         "sells_food",
     )
-    return {key: getattr(business, key) for key in keys}
+    return {key: getattr(business, key) for key in keys} | {"operator": is_operator(business)}
 
 
 # See also: https://fastapi.tiangolo.com/tutorial/body-fields/#declare-model-attributes
