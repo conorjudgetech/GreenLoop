@@ -1,0 +1,30 @@
+The photos in this folder are from Pexels, used under the Pexels License (https://www.pexels.com/license/). Each was cropped and resized.
+
+face-aine.jpg      Vitaly Gariev          https://www.pexels.com/photo/cafe-owner-in-cozy-coffee-shop-interior-36729739/
+face-frank.jpg     Greta Hoffman          https://www.pexels.com/photo/a-man-holding-a-seedling-tray-7728633/
+face-john.jpg      Marcelo Verfe          https://www.pexels.com/photo/man-in-red-shirt-enjoying-espresso-in-cafe-29473839/
+face-niamh.jpg     Anna Tarazevich        https://www.pexels.com/photo/woman-in-white-top-with-hand-on-head-smiling-7299622/
+face-sean.jpg      Alax Matias            https://www.pexels.com/photo/portrait-of-a-smiling-woodworker-in-workshop-28513049/
+ph-binders.jpg     Zulfugar Karimov       https://www.pexels.com/photo/red-office-binders-on-shelf-in-close-up-view-33686677/
+ph-boards.jpg      Magda Ehlers           https://www.pexels.com/photo/variety-of-rustic-wooden-kitchen-products-displayed-31930138/
+ph-buckets.jpg     Lucas Tran             https://www.pexels.com/photo/colorful-plastic-and-metal-buckets-in-sunlight-28902785/
+ph-card.jpg        RDNE Stock project     https://www.pexels.com/photo/stacked-cardboards-8580789/
+ph-chargers.jpg    ready made             https://www.pexels.com/photo/adapters-on-white-surface-3921708/
+ph-compost.jpg     Greta Hoffman          https://www.pexels.com/photo/brown-soil-in-orange-plastic-bucket-7728736/
+ph-crates.jpg      Valentin Ivantsov      https://www.pexels.com/photo/stacked-wooden-crates-on-yellow-background-41028251/
+ph-croissants.jpg  Anna Shvets            https://www.pexels.com/photo/selective-focus-photo-of-delicious-fresh-baked-croissants-5964496/
+ph-glaze.jpg       KoolShooters           https://www.pexels.com/photo/overhead-shot-of-buckets-of-clay-mixture-9736724/
+ph-grounds.jpg     FOX                    https://www.pexels.com/photo/close-up-of-coffee-grounds-in-filter-37290955/
+ph-jars.jpg        SHVETS production      https://www.pexels.com/photo/glass-jars-and-crumpled-paper-on-wooden-table-7512763/
+ph-mailers.jpg     kaboompics             https://www.pexels.com/photo/set-of-white-carton-packages-on-marble-surface-4464887/
+ph-malt.jpg        Javid Hashimov         https://www.pexels.com/photo/stacked-sandbags-for-flood-protection-35972270/
+ph-mats.jpg        Yan Krukau             https://www.pexels.com/photo/still-life-photography-of-rolled-yoga-mats-8437013/
+ph-mountboard.jpg  kaboompics             https://www.pexels.com/photo/photo-of-stacked-clear-papers-4038653/
+ph-offcuts.jpg     Pew Nguyen             https://www.pexels.com/photo/wood-planks-stacked-in-rustic-carpenter-workshop-37162560/
+ph-pallets.jpg     Arti Kh                https://www.pexels.com/photo/wooden-pallets-in-close-up-shot-14674132/
+ph-sacks.jpg       Lucia Barreiros Silva  https://www.pexels.com/photo/pile-of-brown-sacks-inside-a-wooden-barn-12293641/
+ph-sailcloth.jpg   cottonbro studio       https://www.pexels.com/photo/close-up-shot-of-tie-and-a-cloth-5370838/
+ph-tyres.jpg       Pixabay                https://www.pexels.com/photo/bicycle-spiky-tire-163479/
+ph-upholstery.jpg  cottonbro studio       https://www.pexels.com/photo/black-denim-jeans-on-white-textile-4614235/
+ph-vinyl.jpg       Vitaly Gariev          https://www.pexels.com/photo/man-inspecting-rolls-of-colorful-vinyl-in-warehouse-36766860/
+ph-wool.jpg        Tima Miroshnichenko    https://www.pexels.com/photo/black-and-gray-rolled-textiles-6764917/

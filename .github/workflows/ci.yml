@@ -19,6 +19,10 @@ jobs:
       - run: .venv/bin/ruff check .
       - run: .venv/bin/ruff format --check .
       - run: .venv/bin/pytest
+      - name: Migrate and seed a fresh database
+        run: .venv/bin/alembic upgrade head && .venv/bin/python -m app.seed
+        env:
+          DATABASE_URL: sqlite:///ci.db
 
   frontend:
     runs-on: ubuntu-latest

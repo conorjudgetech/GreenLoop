@@ -152,8 +152,16 @@ def first_at(events: list[DealEvent], kind: str) -> datetime | None:
     return next((event.at for event in events if event.kind == kind), None)
 
 
+def asking(listing: Listing) -> str:
+    if listing.price_cents == 0:
+        return "Free"
+    if listing.unit == "lot" or listing.quantity == 1:
+        return money(listing.price_cents)
+    return f"{money(listing.price_cents)} each"
+
+
 def described(listing: Listing) -> str:
-    parts = [listing.description.strip().rstrip("."), listing.condition.lower()]
+    parts = [listing.description.strip().rstrip("."), listing.condition.lower(), asking(listing)]
     return ", ".join(part for part in parts if part)
 
 
@@ -163,7 +171,9 @@ def listed_step(deal: Deal, viewer: Business, origin: str) -> dict:
     if side_of(deal, viewer) == "seller":
         text, by = f"{origin[0].upper()}{origin[1:]}, {what}", "you"
     else:
-        text, by = f"{deal.seller.name}, {what}", deal.seller.name
+        price = asking(listing)
+        at_price = "free" if price == "Free" else f"at {price.removesuffix(' each')}"
+        text, by = f"{deal.seller.name}, {what} {at_price}", deal.seller.name
     return {
         "at": listing.published_at or listing.created_at,
         "text": text,

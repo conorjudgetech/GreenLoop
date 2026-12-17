@@ -156,6 +156,45 @@ def test_withdraw_takes_a_live_listing_down(client, signup, listing):
     assert body["status"] == "withdrawn"
 
 
+def test_public_page_needs_no_sign_in_and_hides_drafts(client, signup, listing):
+    aine = signup()
+    live = listing(aine)["listing"]
+    draft = listing(aine, "4 chairs", publish=False)
+    body = client.get(f"/api/public/listings/{live['id']}").json()
+    assert body["seller"] == {"name": "Áine's Café", "area": "Stoneybatter", "face_url": None}
+    assert "seller_id" not in body
+    assert client.get(f"/api/public/listings/{draft['id']}").status_code == 404
+
+
+def test_a_listing_says_whether_it_came_from_words_or_a_photo(client, signup):
+    from tests.conftest import JPEG
+
+    aine = signup()
+    [said] = client.post(
+        "/api/listings/draft", data={"text": "12 keep cups"}, headers=aine.h
+    ).json()["drafts"]
+    photo = {"photo": ("cups.jpg", JPEG, "image/jpeg")}
+    [seen] = client.post("/api/listings/draft", files=photo, headers=aine.h).json()["drafts"][:1]
+    assert said["origin"] == {"kind": "words", "name": ""}
+    assert seen["origin"] == {"kind": "photo", "name": ""}
+
+
+def test_a_listing_from_words_takes_the_photo_of_the_last_one_with_the_same_title(client, signup):
+    from tests.conftest import JPEG
+
+    aine = signup()
+    photo = {"photo": ("cups.jpg", JPEG, "image/jpeg")}
+    data = {"text": "12 keep cups"}
+    [seen] = client.post("/api/listings/draft", files=photo, data=data, headers=aine.h).json()[
+        "drafts"
+    ]
+    [said] = client.post("/api/listings/draft", data=data, headers=aine.h).json()["drafts"]
+    other = signup("Tern Roasters", "Phibsborough")
+    [theirs] = client.post("/api/listings/draft", data=data, headers=other.h).json()["drafts"]
+    assert said["photo_url"] == seen["photo_url"] and seen["photo_url"]
+    assert theirs["photo_url"] is None
+
+
 @pytest.fixture
 def browse(client, signup, listing):
     near = signup("Finch and Marrow Deli", "Smithfield")

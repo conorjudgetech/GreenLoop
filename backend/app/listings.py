@@ -13,7 +13,6 @@ from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
 from app.deals import amount, available, deal_out, lock_listing
 from app.models import (
-    AREAS,
     Business,
     Category,
     Condition,
@@ -23,6 +22,7 @@ from app.models import (
     apart_km,
     handovers,
     origin_of,
+    place_of,
 )
 
 router = APIRouter()
@@ -34,14 +34,20 @@ DIGIT = re.compile(r"\d")
 
 def listing_out(listing: Listing, viewer: Business | None = None) -> dict:
     out = as_dict(listing)
+    out["origin"] = origin_of(listing)
     seller = listing.seller
-    out["seller"] = {"id": seller.id, "name": seller.name, "area": seller.area}
+    out["seller"] = {
+        "id": seller.id,
+        "name": seller.name,
+        "area": seller.area,
+        "face_url": seller.face_url,
+    }
     if viewer is not None:
         db = object_session(listing)
         out["distance_km"] = apart_km(viewer, seller)
         out["seller"]["handovers"] = handovers(db, seller)
         out["seller"]["partner"] = handovers(db, seller, viewer) > 0
-        out["seller"]["lat"], out["seller"]["lon"] = AREAS[seller.area]
+        out["seller"]["lat"], out["seller"]["lon"] = place_of(seller)
     return out
 
 
@@ -75,6 +81,13 @@ def get_photo(photo_id: str, db: Session = Depends(get_db)):
     photo = get_or_404(db, Photo, photo_id)
     headers = {"Cache-Control": "public, max-age=31536000, immutable"}
     return Response(photo.data, media_type=photo.media_type, headers=headers)
+
+
+def last_photo(db: Session, seller: Business, title: str) -> str | None:
+    query = select(Listing.photo_url).where(
+        Listing.seller_id == seller.id, Listing.title == title, Listing.photo_url.is_not(None)
+    )
+    return db.scalar(query.order_by(Listing.created_at.desc()).limit(1))
 
 
 # See also: https://docs.sqlalchemy.org/en/20/tutorial/data_select.html#order-by
@@ -111,7 +124,7 @@ def make_drafts(
             quantity=item.quantity,
             unit=item.unit,
             weight_kg=item.weight_kg,
-            photo_url=photo_url,
+            photo_url=photo_url or last_photo(db, seller, item.title),
             source=source,
             ai_model=model,
             origin_name=origin_name,

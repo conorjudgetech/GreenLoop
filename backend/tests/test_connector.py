@@ -1,7 +1,11 @@
 import hashlib
 
+import anyio
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import select
 
 from app.config import settings
@@ -116,6 +120,13 @@ def test_telling_what_the_business_has_lists_it_and_offers_it_to_a_matching_requ
     assert "Drafted from an assistant's words by simulated AI." in [e["text"] for e in history]
 
 
+def test_telling_what_the_business_has_with_nobody_asking_leaves_it_listed(client, grower, db):
+    said = tool(client, link_for(client, grower), "tell_greenloop", words="6 broken pallets")
+    assert said == "Listed: 6 broken pallets for free.\nNo match yet."
+    [listing] = db.scalars(select(Listing))
+    assert (listing.status, listing.source) == ("live", "assistant")
+
+
 def test_telling_what_the_business_needs_makes_a_request(client, grower, db):
     words = "My serving boards are worn out. Find me eight, up to €9 each."
     said = tool(client, link_for(client, grower), "tell_greenloop", words=words)
@@ -190,6 +201,43 @@ def test_today_gives_the_steps_of_what_needs_the_owner(client, grower, garden):
     assert said[2].endswith("Agreed: Free. Approved: needs you.")
 
 
+def test_a_listing_from_an_assistant_carries_the_name_its_client_reports(client, grower, db):
+    from mcp.types import Implementation
+
+    path = link_for(client, grower)
+
+    async def use() -> None:
+        transport = httpx2.ASGITransport(app=app)
+        info = Implementation(name="field-notes", title="Field Notes", version="1.0")
+        async with httpx2.AsyncClient(transport=transport, base_url=settings.public_url) as http:
+            async with Client(
+                streamable_http_client(settings.public_url + path, http_client=http),
+                client_info=info,
+            ) as mcp:
+                await mcp.call_tool("tell_greenloop", {"words": COMPOST})
+
+    anyio.run(use)
+    [listing] = db.scalars(select(Listing))
+    r = client.get(f"/api/listings/{listing.id}", headers=grower.h)
+    assert r.json()["origin"] == {"kind": "assistant", "name": "Field Notes"}
+
+
+def test_a_listing_from_a_client_that_gives_no_name_has_an_empty_name(client, grower, db):
+    tool(client, link_for(client, grower), "tell_greenloop", words=COMPOST)
+    [listing] = db.scalars(select(Listing))
+    r = client.get(f"/api/listings/{listing.id}", headers=grower.h)
+    assert r.json()["origin"] == {"kind": "assistant", "name": ""}
+
+
+def test_a_deal_on_what_an_assistant_listed_waits_for_the_owner_whatever_the_rules(
+    client, signup, garden, db
+):
+    grower = signup("Drumcondra Mushroom Co", "Drumcondra", auto_approve_free=True)
+    tool(client, link_for(client, grower), "tell_greenloop", words=COMPOST)
+    [deal] = db.scalars(select(Deal))
+    assert deal.status == "agreed" and deal.seller_approved_at is None
+
+
 def test_no_rule_approves_a_reservation_of_what_an_assistant_listed(client, signup, db):
     rules = {"auto_approve_free": True, "auto_approve_sales": True}
     grower = signup("Drumcondra Mushroom Co", "Drumcondra", **rules)
@@ -198,6 +246,13 @@ def test_no_rule_approves_a_reservation_of_what_an_assistant_listed(client, sign
     [listing] = db.scalars(select(Listing))
     r = client.post(f"/api/listings/{listing.id}/reserve", json={}, headers=farm.h)
     assert r.status_code == 201 and r.json()["seller_approved_at"] is None
+
+
+def test_asking_the_assistant_to_find_a_buyer_lists_it(client, grower, db):
+    words = "40 kg of spent compost is full. Try to find a buyer for it."
+    said = tool(client, link_for(client, grower), "tell_greenloop", words=words)
+    assert said.startswith("Listed: 40 kg spent mushroom compost")
+    assert db.scalars(select(Want)).all() == []
 
 
 def test_words_with_no_amount_take_the_amount_the_seller_last_listed(client, grower, garden, db):

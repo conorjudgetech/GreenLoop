@@ -177,6 +177,22 @@ def test_a_business_lists_only_its_own_bags_with_reserved_and_left(client, signu
     assert (mine["id"], mine["reserved"], mine["left"]) == (made["id"], 1, 2)
 
 
+def test_the_public_list_has_open_bags_soonest_first_with_the_cafe_and_area(client, signup, bag):
+    _, later = bag(**window(hours=3))
+    _, sooner = bag(signup("Oxlip Bakery", "Temple Bar"), **window(hours=1))
+    cafe, closed = bag(signup("Tern Roasters", "Phibsborough"))
+    client.post(f"/api/bags/{closed['id']}/close", headers=cafe.h)
+    found = client.get("/api/public/bags").json()
+    assert [b["id"] for b in found] == [sooner["id"], later["id"]]
+    assert found[0]["business"] == {
+        "name": "Oxlip Bakery",
+        "area": "Temple Bar",
+        "address": None,
+        "face_url": None,
+    }
+    assert found[0]["left"] == 3 and found[0]["open"] is True
+
+
 def test_a_signed_in_viewer_sees_how_far_away_each_bag_is(client, signup, bag):
     _, made = bag(signup("Oxlip Bakery", "Temple Bar"))
     viewer = signup("Tern Roasters", "Temple Bar")
@@ -198,6 +214,21 @@ def test_a_bag_whose_window_has_ended_leaves_the_public_list(client, db, bag):
     assert order(client, made["id"]).status_code == 409
 
 
+def test_anyone_can_read_one_bag_without_its_orders(client, bag):
+    _, made = bag()
+    order(client, made["id"])
+    body = client.get(f"/api/public/bags/{made['id']}").json()
+    assert body["title"] == "Pastries and a sandwich" and body["left"] == 2
+    assert body["business"] == {
+        "name": "Áine's Café",
+        "area": "Stoneybatter",
+        "address": None,
+        "face_url": None,
+    }
+    assert "orders" not in body and "business_id" not in body
+    assert client.get("/api/public/bags/nope").status_code == 404
+
+
 def test_an_order_with_simulated_payment_is_paid_at_once_with_a_code(client, bag):
     _, made = bag()
     r = order(client, made["id"])
@@ -205,6 +236,15 @@ def test_an_order_with_simulated_payment_is_paid_at_once_with_a_code(client, bag
     body = r.json()["order"]
     assert body["status"] == "paid" and len(body["code"]) == 4 and body["code"].isdigit()
     assert body["paid_at"] and len(body["token"]) >= 32 and "checkout_url" not in r.json()
+
+
+def test_an_order_page_is_read_by_its_token(client, bag):
+    _, made = bag()
+    placed = order(client, made["id"]).json()["order"]
+    body = client.get(f"/api/public/orders/{placed['token']}").json()
+    assert (body["code"], body["status"]) == (placed["code"], "paid")
+    assert body["bag"]["business"]["name"] == "Áine's Café"
+    assert client.get("/api/public/orders/not-a-token").status_code == 404
 
 
 def test_one_order_for_each_email_on_a_bag(client, bag):

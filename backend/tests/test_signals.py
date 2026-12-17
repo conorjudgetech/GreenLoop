@@ -266,6 +266,32 @@ def test_readings_need_the_device_key(client, signup, device_key, key):
     assert r.status_code == 401 and r.json()["error"]["code"] == "bad_device_key"
 
 
+def test_a_listing_from_a_bin_carries_the_bin_name(client, signup, device_key):
+    aine = signup(bin_full_kg=2)
+    body = {"business_id": aine.id, "bin": "Bin 2", **GROUNDS}
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    [found] = suggestions(client, aine)
+    [draft] = client.post(f"/api/signals/{found['id']}/list", headers=aine.h).json()["drafts"]
+    assert draft["origin"] == {"kind": "bin", "name": "Bin 2"}
+
+
+def test_a_bin_that_gives_no_name_is_bin_1(client, signup, device_key):
+    aine = signup(bin_full_kg=2, auto_list_signals=True)
+    body = {"business_id": aine.id, **GROUNDS}
+    client.post("/api/devices/readings", json=body, headers=device_key)
+    [listing] = client.get("/api/listings", headers=signup("Tern Roasters").h).json()
+    assert listing["origin"] == {"kind": "bin", "name": "Bin 1"}
+
+
+def test_a_listing_from_the_till_names_no_one(client, signup):
+    aine = signup()
+    connect(client, aine)
+    sync(client, aine)
+    croissants = next(s for s in suggestions(client, aine) if s["item"] == "Croissants")
+    [draft] = client.post(f"/api/signals/{croissants['id']}/list", headers=aine.h).json()["drafts"]
+    assert draft["origin"] == {"kind": "till", "name": ""}
+
+
 def test_the_owner_sets_a_closing_time(client, signup):
     aine = signup()
     r = client.patch("/api/me", json={"closes_at": "18:00"}, headers=aine.h)
@@ -326,6 +352,19 @@ def test_a_bin_that_sends_a_reading_is_listed_with_its_name_once(client, signup,
     client.post("/api/devices/readings", json=body, headers=device_key)
     [found] = client.get("/api/connections", headers=aine.h).json()
     assert (found["provider"], found["name"], found["status"]) == ("bin", "Bin 2", "connected")
+
+
+def test_a_bin_added_by_its_owner_gets_its_own_key_and_reports_with_it(client, signup):
+    aine = signup(bin_full_kg=2)
+    added = client.post("/api/connections/devices", json={"name": "Back door bin"}, headers=aine.h)
+    assert added.status_code == 201 and "access_token" not in added.json()
+    key = {"X-Device-Key": added.json()["key"]}
+    assert client.post("/api/devices/readings", json=GROUNDS, headers=key).status_code == 202
+    [found] = suggestions(client, aine)
+    [draft] = client.post(f"/api/signals/{found['id']}/list", headers=aine.h).json()["drafts"]
+    assert draft["origin"] == {"kind": "bin", "name": "Back door bin"}
+    [listed] = client.get("/api/connections", headers=aine.h).json()
+    assert "key" not in listed and "access_token" not in listed
 
 
 def test_the_key_of_a_bin_that_was_removed_is_refused(client, signup):

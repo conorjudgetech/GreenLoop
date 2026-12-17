@@ -77,6 +77,12 @@ def public_bag(db: Session, bag: Bag, viewer: Business | None = None) -> dict:
     out["left"] = max(0, bag.quantity - taken(db, bag))
     out["open"] = is_open(bag)
     out["mine"] = bool(viewer and viewer.id == bag.business_id)
+    out["business"] = {
+        "name": bag.business.name,
+        "area": bag.business.area,
+        "address": bag.business.address,
+        "face_url": bag.business.face_url,
+    }
     return out
 
 

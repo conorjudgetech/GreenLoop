@@ -347,8 +347,8 @@ KNOWN = [
         "Broken pallets",
         "raw_materials",
         12,
-        200,
-        400,
+        0,
+        0,
         "Broken pallets. The timber is dry and sound.",
     ),
     (("crate",), "Wooden crates", "raw_materials", 3, 200, 500, "Solid wooden crates."),
@@ -566,6 +566,7 @@ ASKING = (
     r"|searching for)"
 )
 REQUEST_PATTERN = re.compile(rf"\b{ASKING}\b")
+OFFER_PATTERN = re.compile(r"\b(?:find|get)\s+(?:a|some)?\s*(?:buyers?|takers?|homes?)\b")
 ASKED_PATTERN = re.compile(
     rf"\b{ASKING}\s+(?:me\s+|us\s+)?(?:some\s+|a\s+|an\s+|\d+\s+)?([a-z][a-z -]{{2,60}}?)"
     r"(?=[,.]|\s+up to|\s+for\b|\s+under\b|$)"
@@ -586,6 +587,8 @@ def said(text: str) -> str:
         if answer:
             return answer.kind
     lowered = text.lower().strip()
+    if OFFER_PATTERN.search(lowered):
+        return "listing"
     if REQUEST_PATTERN.search(lowered):
         return "request"
     return "question" if QUESTION_PATTERN.search(lowered) else "listing"

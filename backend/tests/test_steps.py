@@ -24,6 +24,17 @@ def test_an_agreed_deal_has_five_steps_with_approval_current(client, agreed):
     assert deal["steps"][3]["needs_you"] is True and deal["needs_you"] is True
 
 
+def test_the_steps_are_worded_for_the_seller_and_for_the_buyer(client, agreed):
+    aine, candles, deal_id = agreed
+    seller, buyer = detail(client, aine, deal_id), detail(client, candles, deal_id)
+    assert seller["steps"][0]["text"] == "From your words, 12 keep cups"
+    assert seller["steps"][1]["text"].startswith("Liberties Candle Co asked for ")
+    assert buyer["steps"][0]["text"].startswith("Áine's Café, 12 keep cups at ")
+    assert buyer["steps"][1]["text"] == "Your request, up to €5 each"
+    assert buyer["steps"][1]["detail"][1] == "Up to €5 each, within 5 km"
+    assert seller["steps"][2]["text"] == buyer["steps"][2]["text"] == "€4.50 each"
+
+
 def test_offers_count_every_move_and_the_blocked_one(client, agreed):
     aine, candles, deal_id = agreed
     offers = detail(client, candles, deal_id)["offers"]
