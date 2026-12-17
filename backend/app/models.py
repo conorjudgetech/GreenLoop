@@ -108,6 +108,7 @@ class Business(Base):
     lat: Mapped[float | None] = mapped_column(Float)
     lon: Mapped[float | None] = mapped_column(Float)
     phone: Mapped[str | None] = mapped_column(String(40))
+    face_url: Mapped[str | None] = mapped_column(String(255))
     closes_at: Mapped[str | None] = mapped_column(String(5))
     collect_days: Mapped[str] = mapped_column(String(20), default="3")
     collect_at: Mapped[str] = mapped_column(String(5), default="16:00")

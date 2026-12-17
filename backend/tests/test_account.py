@@ -3,7 +3,8 @@ import pytest
 
 from app.auth import check_password, hash_password
 from app.config import settings
-from tests.conftest import PASSWORD
+from app.models import Business
+from tests.conftest import JPEG, PASSWORD
 
 
 def login(client, email, password=PASSWORD):
@@ -134,6 +135,18 @@ def test_delete_anonymises_and_blocks_login(client, signup):
     assert client.get("/api/me", headers=aine.h).status_code == 401
 
 
+def test_closing_an_account_removes_the_persons_name_and_photo(client, db, signup):
+    aine = signup()
+    face = {"photo": ("me.jpg", JPEG, "image/jpeg")}
+    url = client.post("/api/me/face", files=face, headers=aine.h).json()["face_url"]
+    profile = {"name": aine.name, "person_name": "Áine"}
+    assert client.patch("/api/me", json=profile, headers=aine.h).is_success
+    assert client.delete("/api/me", headers=aine.h).status_code == 204
+    assert client.get(url).status_code == 404
+    closed = db.get(Business, aine.id)
+    assert (closed.person_name, closed.face_url) == ("", None)
+
+
 def test_export_never_includes_the_pass_code(client, agreed):
     aine, candles, deal_id = agreed
     client.post(f"/api/deals/{deal_id}/approve", headers=aine.h)
@@ -202,3 +215,18 @@ def test_a_signed_in_individual_sees_their_bag_orders_with_the_pass_today(client
     [mine] = client.get("/api/today", headers=john).json()["orders"]
     assert (mine["pass"]["to"], mine["pass"]["from"]) == ("John Byrne", "Áine's Café")
     assert client.get("/api/today", headers=cafe.h).json()["orders"] == []
+
+
+def test_a_profile_photo_can_be_set_shown_and_removed(client, signup):
+    aine = signup()
+    face = {"photo": ("me.jpg", JPEG, "image/jpeg")}
+    url = client.post("/api/me/face", files=face, headers=aine.h).json()["face_url"]
+    assert url.startswith("/api/photos/") and client.get(url).content == JPEG
+    assert client.get("/api/me", headers=aine.h).json()["face_url"] == url
+    assert client.delete("/api/me/face", headers=aine.h).json()["face_url"] is None
+
+
+def test_a_profile_photo_must_be_a_photo(client, signup):
+    face = {"photo": ("me.txt", b"hello", "text/plain")}
+    r = client.post("/api/me/face", files=face, headers=signup().h)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "bad_photo"

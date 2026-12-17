@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, File, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from app.admin import is_operator
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, require, utcnow
 from app.deals import cancel_deal
+from app.listings import save_photo
 from app.models import (
     OPEN_DEAL,
     Area,
@@ -21,6 +22,7 @@ from app.models import (
     Identity,
     Listing,
     Passkey,
+    Photo,
     PushSubscription,
     Rules,
     Signal,
@@ -42,6 +44,7 @@ def business_out(business: Business) -> dict:
         "payouts_ready",
         "card_brand",
         "card_last4",
+        "face_url",
         "address",
         "closes_at",
         "collect_days",
@@ -179,6 +182,25 @@ def change_me(
     return business_out(business)
 
 
+# Source: https://fastapi.tiangolo.com/tutorial/request-forms-and-files/#define-file-and-form-parameters
+@router.post("/me/face")
+def change_face(
+    photo: UploadFile = File(...),
+    business: Business = Depends(current_business),
+    db: Session = Depends(get_db),
+):
+    business.face_url = save_photo(db, business, photo)[2]
+    db.commit()
+    return business_out(business)
+
+
+@router.delete("/me/face")
+def remove_face(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    business.face_url = None
+    db.commit()
+    return business_out(business)
+
+
 @router.get("/me/export")
 def export(business: Business = Depends(current_business), db: Session = Depends(get_db)):
     def rows(model, *where):
@@ -222,8 +244,12 @@ def delete_me(business: Business = Depends(current_business), db: Session = Depe
     for model in (Want, Connection, Signal, Passkey, PushSubscription, Identity):
         for row in db.scalars(select(model).where(model.business_id == business.id)):
             db.delete(row)
+    face = business.face_url and db.get(Photo, business.face_url.rsplit("/", 1)[-1])
+    if face:
+        db.delete(face)
     business.name = "Deleted business"
     business.person_name = ""
+    business.face_url = None
     business.email = f"deleted-{business.id}@deleted.invalid"
     business.password_hash = "!"
     business.phone = None

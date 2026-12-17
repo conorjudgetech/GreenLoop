@@ -260,7 +260,7 @@ def partners_of(rows: list[dict]) -> list[dict]:
                 "id": row["partner_id"],
                 "name": row["partner"],
                 "kind": other.kind if other else "public",
-                "face_url": None,
+                "face_url": other.face_url if other else None,
                 "area": other.area if other else "",
                 "count": 0,
                 "kg": 0.0,

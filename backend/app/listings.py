@@ -298,6 +298,7 @@ def public_listing(listing_id: str, db: Session = Depends(get_db)):
     out["seller"] = {
         "name": listing.seller.name,
         "area": listing.seller.area,
+        "face_url": listing.seller.face_url,
     }
     out["origin"] = origin_of(listing)
     return out

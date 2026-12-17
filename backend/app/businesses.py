@@ -38,6 +38,7 @@ def get_business(
         "name": shown_name(business),
         "kind": business.kind,
         "area": business.area,
+        "face_url": business.face_url,
         "member_since": business.created_at.isoformat(),
         "handovers": handovers(db, business),
         "with_you": 0 if viewer.id == business.id else handovers(db, business, viewer),
