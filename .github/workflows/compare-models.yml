@@ -1,0 +1,48 @@
+name: compare models
+
+on:
+  # Source: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore
+  push:
+    branches: [checks]
+  workflow_dispatch:
+    inputs:
+      models:
+        description: Models in order
+        default: azure,gemini
+
+# Source: https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    env:
+      # Source: https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration?view=azure-cli-latest#cli-configuration-values-and-environment-variables
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: yes_without_prompt
+      AZURE_EXTENSION_RUN_AFTER_DYNAMIC_INSTALL: "true"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      # Source: https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.12 && uv pip install -r requirements.txt
+      - run: .venv/bin/python -m scripts.compare_models --models "$MODELS" --photos ../frontend/public --named 'ph-*' --out model-comparison.md
+        env:
+          MODELS: ${{ inputs.models || 'azure,gemini' }}
+          AZURE_OPENAI_ENDPOINT: ${{ vars.AZURE_OPENAI_ENDPOINT }}
+          AZURE_OPENAI_DEPLOYMENT: ${{ vars.AZURE_OPENAI_DEPLOYMENT }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - run: cat model-comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: model-comparison
+          path: backend/model-comparison.md
