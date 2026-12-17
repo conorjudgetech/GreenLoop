@@ -285,3 +285,14 @@ step "Done"
 echo "Deploy with:"
 echo "  git push origin $MAIN_BRANCH:$DEPLOY_BRANCH"
 echo "Step 5 of deploy/README.md puts the app on greenloop.ie. Steps 6 and 7 turn on the live models and Stripe."
+
+WANTED="${APP_HOST:-greenloop.ie}"
+if [ "$WANTED" != "none" ]; then
+  if records=$(bash "$HERE/domain.sh" --records "$WANTED" 2>&1); then
+    printf '%s\n' "$records" | sed -n '/^==> The two DNS records/,$p'
+    echo "Add these two records at the registrar. The next deployment puts the app on https://$WANTED."
+  else
+    echo
+    echo "The DNS records for $WANTED could not be read now. './deploy/domain.sh --records $WANTED' prints them."
+  fi
+fi
