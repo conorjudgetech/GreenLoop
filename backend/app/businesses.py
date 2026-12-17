@@ -10,6 +10,8 @@ router = APIRouter()
 
 
 def shown_name(business: Business) -> str:
+    if business.kind == "individual":
+        return (business.name.split() or [""])[0]
     return business.name
 
 

@@ -1,5 +1,6 @@
 from app.db import utcnow
 from app.models import Want
+from tests.conftest import PASSWORD
 from tests.test_home import complete
 
 
@@ -38,6 +39,20 @@ def test_open_requests_are_counted_and_met_ones_are_not(client, demo, want, db):
     db.get(Want, met["id"]).met_at = utcnow()
     db.commit()
     assert page(client, aine, candles.id).json()["requests"] == 1
+
+
+def test_an_individual_shows_only_a_first_name_and_area(client, signup):
+    body = {
+        "email": "sean@test.example",
+        "password": PASSWORD,
+        "name": "Seán Murphy",
+        "kind": "individual",
+        "address": "4 Manor Street, Stoneybatter",
+    }
+    sean = client.post("/api/auth/register", json=body).json()["business"]
+    shown = page(client, signup(), sean["id"])
+    assert (shown.json()["name"], shown.json()["area"]) == ("Seán", "Stoneybatter")
+    assert "Manor" not in shown.text and "Murphy" not in shown.text
 
 
 def test_a_page_never_gives_an_email_phone_or_address(client, signup):

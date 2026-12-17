@@ -14,6 +14,7 @@ from app import (
     bags,
     businesses,
     connector,
+    couriers,
     deals,
     home,
     listings,
@@ -106,6 +107,7 @@ for module in (
     push,
     signin,
     businesses,
+    couriers,
 ):
     api.include_router(module.router)
 app.include_router(api)

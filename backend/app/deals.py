@@ -15,6 +15,7 @@ from app.db import ApiError, as_dict, get_db, get_or_404, require, utcnow
 from app.models import (
     OPEN_DEAL,
     Business,
+    CourierBooking,
     Deal,
     DealEvent,
     Listing,
@@ -359,6 +360,7 @@ def cancel(
     deal = party_deal(db, deal_id, business)
     lock_deal(db, deal)
     require(deal.status in OPEN_DEAL, 409, "not_open", "This deal is already closed.")
+    require(not courier_booked(db, deal), 409, "courier_booked", "Cancel the courier first.")
     cancel_deal(db, deal, business, "")
     db.commit()
     return deal_out(deal, business)
@@ -379,9 +381,22 @@ def choose_handover(
     deal = party_deal(db, deal_id, business)
     require(business.id == deal.buyer_id, 403, "buyer_only", "Only the buyer chooses this.")
     require(deal.status in OPEN_DEAL, 409, "not_open", "This deal is already closed.")
+    require(
+        body.handover == "delivery" or not courier_booked(db, deal),
+        409,
+        "courier_booked",
+        "A Gophr courier is booked.",
+    )
     deal.handover = body.handover
     db.commit()
     return deal_out(deal, business)
+
+
+def courier_booked(db: Session, deal: Deal) -> bool:
+    booked = select(CourierBooking.id).where(
+        CourierBooking.deal_id == deal.id, CourierBooking.status != "CANCELED"
+    )
+    return db.scalar(booked.limit(1)) is not None
 
 
 def ready_for_handover(deal: Deal) -> bool:
@@ -411,6 +426,7 @@ class Scan(BaseModel):
     code: str = Field(pattern=r"^\d{4}$")
 
 
+# Source: https://docs.python.org/3/library/hmac.html#hmac.compare_digest
 @router.post("/deals/{deal_id}/scan")
 def scan(
     deal_id: str,
@@ -427,7 +443,13 @@ def scan(
     if not hmac.compare_digest(body.code, deal.pass_code or ""):
         wrong_scans[deal.id] = tries + 1
         raise ApiError(422, "wrong_code", "That code does not match the buyer's pass.")
-    payments.capture(deal.payment_ref)
+    hand_over(db, deal, "seller", "Handed over and scanned.")
+    db.commit()
+    return deal_out(deal, business)
+
+
+def hand_over(db: Session, deal: Deal, actor: str, how: str) -> None:
+    sent_on = payments.capture(deal.payment_ref)
     deal.status, deal.completed_at = "completed", utcnow()
     listing = deal.listing
     if deal.quantity >= listing.quantity:
@@ -435,10 +457,9 @@ def scan(
     else:
         listing.weight_kg = round(listing.weight_kg - deal.weight_kg, 2)
         listing.quantity -= deal.quantity
-    paid = f" {euro(deal.price_cents)} paid to {deal.seller.name}." if deal.price_cents else ""
-    add_event(db, deal, "seller", "handed_over", f"Handed over and scanned.{paid}")
-    db.commit()
-    return deal_out(deal, business)
+    to = f" to {deal.seller.name}" if sent_on else ""
+    paid = f" {euro(deal.price_cents)} paid{to}." if deal.price_cents else ""
+    add_event(db, deal, actor, "handed_over", f"{how}{paid}")
 
 
 @router.post("/payments/webhook")

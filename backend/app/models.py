@@ -361,6 +361,21 @@ class ModelCall(Base):
     created_at: Mapped[datetime] = created_column()
 
 
+class CourierBooking(Base):
+    __tablename__ = "courier_bookings"
+    id: Mapped[str] = id_column()
+    deal_id: Mapped[str] = fk("deals.id")
+    job_id: Mapped[str] = mapped_column(String(64))
+    delivery_id: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(30))
+    price_cents: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3))
+    pickup_eta: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    delivery_eta: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    tracker_url: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = created_column()
+
+
 class PageView(Base):
     __tablename__ = "page_views"
     id: Mapped[str] = id_column()

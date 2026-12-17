@@ -47,6 +47,7 @@ class Settings:
         self.square_app_id = e.get("SQUARE_APP_ID", "")
         self.square_app_secret = e.get("SQUARE_APP_SECRET", "")
         self.square_base_url = e.get("SQUARE_BASE_URL", "https://connect.squareupsandbox.com")
+        self.gophr_api_key = e.get("GOPHR_API_KEY", "")
 
         self.smtp_host = e.get("SMTP_HOST", "")
         # Source: https://www.rfc-editor.org/rfc/rfc8314#section-3.3

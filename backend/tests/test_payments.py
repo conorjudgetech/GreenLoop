@@ -373,6 +373,15 @@ def handed_over(client, aine, candles, deal_id):
     return [e["text"] for e in deal["events"] if e["kind"] == "handed_over"]
 
 
+def test_the_record_names_the_seller_as_paid_only_when_payouts_are_set_up(
+    client, db, agreed, stripe_mode
+):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    approve_both(client, aine, candles, deal_id)
+    assert handed_over(client, aine, candles, deal_id) == ["Handed over and scanned. €54.00 paid."]
+
+
 def test_the_record_names_a_seller_with_payouts_as_paid(
     client, db, agreed, stripe_mode, monkeypatch
 ):
@@ -387,6 +396,18 @@ def test_the_record_names_a_seller_with_payouts_as_paid(
     assert handed_over(client, aine, candles, deal_id) == [
         "Handed over and scanned. €54.00 paid to Áine's Café."
     ]
+
+
+def test_payouts_set_up_after_the_hold_do_not_put_the_seller_on_the_record(
+    client, db, agreed, stripe_mode
+):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    approve_both(client, aine, candles, deal_id)
+    seller = db.get(Business, aine.id)
+    seller.stripe_account_id, seller.payouts_ready = "acct_123", True
+    db.commit()
+    assert handed_over(client, aine, candles, deal_id) == ["Handed over and scanned. €54.00 paid."]
 
 
 def declined(*args, **kwargs):
