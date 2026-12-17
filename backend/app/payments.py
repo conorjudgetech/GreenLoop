@@ -1,3 +1,4 @@
+import logging
 import secrets
 
 from fastapi import APIRouter, Depends
@@ -11,6 +12,7 @@ from app.db import ApiError, get_db, require
 from app.models import Business, Deal
 
 router = APIRouter()
+log = logging.getLogger("greenloop.payments")
 
 
 def live() -> bool:
@@ -82,7 +84,8 @@ def read_webhook(payload: bytes, signature: str) -> dict:
         raise ApiError(400, "bad_signature", "The webhook signature did not match.") from exc
 
 
-def refused() -> ApiError:
+def refused(exc: Exception) -> ApiError:
+    log.warning("Stripe refused a set-up: %s", exc)
     return ApiError(502, "stripe_refused", "Stripe could not set up payouts just now.")
 
 
@@ -96,7 +99,7 @@ def start_payouts(business: Business = Depends(current_business), db: Session = 
     try:
         return {"url": payouts_link(db, business, stripe)}
     except stripe.StripeError as exc:
-        raise refused() from exc
+        raise refused(exc) from exc
 
 
 # Source: https://docs.stripe.com/api/v2/core/accounts/create
@@ -143,6 +146,48 @@ SIMULATED_CARD = {
     "card_brand": "visa",
     "card_last4": "4242",
 }
+# Source: https://docs.stripe.com/testing#cards
+STRIPE_TEST_CARD = "pm_card_visa"
+
+
+def is_test_key() -> bool:
+    return settings.stripe_secret_key.startswith("sk_test_")
+
+
+def demo_card(business: Business) -> dict:
+    if not live():
+        return SIMULATED_CARD
+    if not is_test_key():
+        return {}
+    stripe = stripe_api()
+    try:
+        # Source: https://docs.stripe.com/api/customers/create
+        customer = stripe.Customer.create(
+            email=business.email, name=business.name, metadata={"business_id": business.id}
+        )
+        # Source: https://docs.stripe.com/api/payment_methods/attach
+        # Source: https://docs.stripe.com/api/setup_intents/create#create_setup_intent-customer
+        # Source: https://docs.stripe.com/api/setup_intents/create#create_setup_intent-usage
+        setup = stripe.SetupIntent.create(
+            customer=customer.id,
+            payment_method=STRIPE_TEST_CARD,
+            confirm=True,
+            usage="off_session",
+            automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
+            expand=["payment_method"],
+        )
+    except stripe.StripeError as exc:
+        log.warning("Stripe refused the demo card: %s", type(exc).__name__)
+        return {}
+    card = {"stripe_customer_id": customer.id}
+    if setup["status"] == "succeeded":
+        method = setup["payment_method"]
+        card |= {
+            "card_payment_method_id": method["id"],
+            "card_brand": method["card"]["brand"],
+            "card_last4": method["card"]["last4"],
+        }
+    return card
 
 
 def card_out(business: Business) -> dict:

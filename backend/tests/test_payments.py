@@ -191,6 +191,21 @@ def test_a_new_stripe_account_can_take_transfers_and_gets_the_express_dashboard(
     assert asked["stripe_version"] == payments.ACCOUNTS_VERSION
 
 
+def test_a_refused_payouts_set_up_says_so_in_one_line_and_logs_what_stripe_said(
+    client, signup, stripe_mode, monkeypatch, caplog
+):
+    def refuse(*_, **__):
+        raise stripe.InvalidRequestError(
+            "You can only create new accounts if you've signed up for Connect", None
+        )
+
+    monkeypatch.setattr(stripe.StripeClient, "raw_request", refuse)
+    r = client.post("/api/payouts/start", headers=signup().h)
+    assert r.status_code == 502
+    assert r.json()["error"]["message"] == "Stripe could not set up payouts just now."
+    assert "You can only create new accounts" in caplog.text
+
+
 def test_account_updated_webhook_sets_payouts_ready(client, db, signup, stripe_mode):
     aine = signup()
     client.post("/api/payouts/start", headers=aine.h)

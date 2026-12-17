@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
+import stripe
 from sqlalchemy import func, select
 
 from app import ai
@@ -51,6 +53,11 @@ def test_before_the_demo_nothing_needs_aine_and_her_handovers_are_done(client, p
     assert body["in_progress"] == [] and body["collections"] == []
     assert body["start"]["show"] is False
     assert today(client, people["grower"])["collections"] == []
+
+
+def test_every_demo_business_has_a_card_on_file(client, people):
+    me = client.get("/api/me", headers=people["workshop"]).json()
+    assert (me["card_brand"], me["card_last4"]) == ("visa", "4242")
 
 
 def test_the_four_owners_have_their_faces(client, people):
@@ -378,6 +385,89 @@ def test_the_four_businesses_of_the_loop_collect_on_their_own_days(db, people):
     }
     assert len({rounds[handle] for handle in loop}) == 4
     assert rounds["grower"] == ("3", "16:00")
+
+
+@pytest.fixture
+def stripe_calls(monkeypatch):
+    calls = []
+    monkeypatch.setattr(settings, "payments_mode", "stripe")
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_fake")
+    monkeypatch.setattr(settings, "stripe_webhook_secret", "whsec_test_secret")
+
+    def customer(**kwargs):
+        calls.append(("customer", kwargs))
+        return NS(id=f"cus_{len(calls)}")
+
+    def setup(**kwargs):
+        calls.append(("setup", kwargs))
+        method = {"id": f"pm_{len(calls)}", "card": {"brand": "visa", "last4": "4242"}}
+        return {"status": "succeeded", "payment_method": method}
+
+    monkeypatch.setattr(stripe.Customer, "create", customer)
+    monkeypatch.setattr(stripe.SetupIntent, "create", setup)
+    return calls
+
+
+def test_with_a_stripe_test_key_each_demo_business_gets_stripes_test_visa(db, stripe_calls):
+    seed(db)
+    workshop = db.scalar(select(Business).where(Business.email == "workshop@greenloop.example"))
+    assert workshop.stripe_customer_id.startswith("cus_")
+    assert workshop.card_payment_method_id.startswith("pm_")
+    assert (workshop.card_brand, workshop.card_last4) == ("visa", "4242")
+    setups = [kwargs for name, kwargs in stripe_calls if name == "setup"]
+    assert len(setups) == 10
+    assert setups[0] | {"customer": None} == {
+        "customer": None,
+        "payment_method": "pm_card_visa",
+        "confirm": True,
+        "usage": "off_session",
+        "expand": ["payment_method"],
+        "automatic_payment_methods": {"enabled": True, "allow_redirects": "never"},
+    }
+    customers = [kwargs for name, kwargs in stripe_calls if name == "customer"]
+    assert customers[0]["email"] == "aine@greenloop.example"
+
+
+def test_a_stripe_error_leaves_no_card_and_the_seed_still_finishes(db, stripe_calls, monkeypatch):
+    def refuse(**kwargs):
+        raise stripe.AuthenticationError("Invalid API Key provided")
+
+    monkeypatch.setattr(stripe.Customer, "create", refuse)
+    assert seed(db) is True
+    workshop = db.scalar(select(Business).where(Business.email == "workshop@greenloop.example"))
+    assert (workshop.stripe_customer_id, workshop.card_last4) == (None, None)
+    assert db.scalar(select(func.count(Business.id))) == 26
+
+
+def test_the_one_tap_hold_uses_the_seeded_stripe_card(client, db, stripe_calls, monkeypatch):
+    holds = []
+    monkeypatch.setattr(
+        stripe.PaymentIntent,
+        "create",
+        lambda **kwargs: holds.append(kwargs) or {"id": "pi_card", "status": "requires_capture"},
+    )
+    seed(db)
+    aine, workshop = login(client, "aine"), login(client, "workshop")
+    deal_id = boards_deal(client, aine)
+    client.post(f"/api/deals/{deal_id}/approve", headers=workshop)
+    paid = client.post(f"/api/deals/{deal_id}/approve", headers=aine).json()["deal"]
+    buyer = db.scalar(select(Business).where(Business.email == "aine@greenloop.example"))
+    assert paid["status"] == "paid"
+    [hold] = holds
+    assert (hold["customer"], hold["payment_method"]) == (
+        buyer.stripe_customer_id,
+        buyer.card_payment_method_id,
+    )
+
+
+def test_a_live_stripe_key_makes_nothing_in_stripe_and_leaves_no_card(
+    db, stripe_calls, monkeypatch, command
+):
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_live_fake")
+    assert command([]).endswith("not a test key, so the demo businesses have no card.")
+    assert stripe_calls == []
+    workshop = db.scalar(select(Business).where(Business.email == "workshop@greenloop.example"))
+    assert (workshop.stripe_customer_id, workshop.card_payment_method_id) == (None, None)
 
 
 def test_john_lives_round_the_corner_from_the_cafe(client, people):

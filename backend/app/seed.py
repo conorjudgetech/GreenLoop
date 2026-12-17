@@ -662,6 +662,8 @@ def seed(db: Session) -> bool:
         business.created_at = utcnow() - timedelta(days=60)
         db.add(business)
         db.flush()
+        for key, value in payments.demo_card(business).items():
+            setattr(business, key, value)
         for text, category, most in wants:
             db.add(
                 Want(business_id=business.id, text=text, category=category, max_price_cents=most)
@@ -697,7 +699,7 @@ def main(argv: list[str] | None = None) -> str:
     if args.reset and settings.env == "production" and not settings.demo_mode:
         sys.exit("Refusing to reset a production database unless DEMO_MODE=true.")
     note = ""
-    if payments.live():
+    if payments.live() and not payments.is_test_key():
         note = " The Stripe key is not a test key, so the demo businesses have no card."
     with SessionLocal() as session:
         if args.reset:
