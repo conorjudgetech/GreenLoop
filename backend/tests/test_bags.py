@@ -10,7 +10,7 @@ from app import bags
 from app.config import settings
 from app.db import utcnow
 from app.models import Bag, BagOrder, Mail
-from tests.conftest import JPEG
+from tests.conftest import JPEG, at_once
 from tests.test_payments import SECRET, signed_post
 
 
@@ -351,6 +351,24 @@ def test_only_the_owner_collects(client, signup, bag):
     code = order(client, made["id"]).json()["order"]["code"]
     other = signup("Oxlip Bakery", "Temple Bar")
     assert collect(client, other, made["id"], code).status_code == 403
+
+
+def test_two_orders_at_once_cannot_both_take_the_last_bag(client, file_db, bag, monkeypatch):
+    _, made = bag(quantity=1)
+    count = bags.taken
+    monkeypatch.setattr(bags, "taken", lambda db, item: time.sleep(0.3) or count(db, item))
+    codes = at_once(
+        *[lambda n=n: order(client, made["id"], f"p{n}@example.ie").status_code for n in range(2)]
+    )
+    assert sorted(codes) == [201, 409]
+
+
+def test_one_email_twice_at_once_makes_one_order(client, file_db, bag, monkeypatch):
+    _, made = bag()
+    count = bags.taken
+    monkeypatch.setattr(bags, "taken", lambda db, item: time.sleep(0.3) or count(db, item))
+    codes = at_once(*[lambda: order(client, made["id"]).status_code for _ in range(2)])
+    assert sorted(codes) == [201, 409]
 
 
 def test_with_stripe_an_order_opens_a_checkout_for_payment_now(client, db, bag, stripe_mode):

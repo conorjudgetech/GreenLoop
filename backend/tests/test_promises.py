@@ -1,4 +1,5 @@
 import math
+import time
 from dataclasses import replace
 from types import SimpleNamespace as NS
 from unittest.mock import patch
@@ -9,12 +10,12 @@ from hypothesis import HealthCheck, given
 from hypothesis import settings as runs
 from hypothesis import strategies as st
 
-from app import agents, ai
+from app import agents, ai, deals
 from app.agents import Talk, negotiate
 from app.config import settings
 from app.deals import rule_for
 from app.models import Deal
-from tests.conftest import JARS
+from tests.conftest import JARS, at_once
 from tests.test_payments import completed_checkout, signed_post
 
 MANY = runs(
@@ -449,3 +450,32 @@ def test_a_cancel_before_any_hold_charges_nothing(client, agreed, stripe_calls):
     act(client, aine, deal_id, "cancel")
     assert scan(client, aine, deal_id, "1234") == 409
     assert stripe_calls == {"checkout": [], "capture": [], "release": []}
+
+
+def test_many_buyers_at_once_never_take_more_than_there_is(
+    client, db, file_db, signup, listing, monkeypatch
+):
+    aine = signup()
+    item = listing(aine, "10 hessian coffee sacks")["listing"]
+    names = [
+        "Ringsend",
+        "Smithfield",
+        "Phibsborough",
+        "Drumcondra",
+        "Portobello",
+        "Rathmines",
+        "Temple Bar",
+        "Inchicore",
+    ]
+    buyers = [signup(f"{name} Makers", name) for name in names]
+    wanted = [3, 4, 5, 2, 6, 3, 4, None]
+    count = deals.available
+    monkeypatch.setattr(deals, "available", lambda db, it: time.sleep(0.1) or count(db, it))
+    url = f"/api/listings/{item['id']}/reserve"
+
+    def reserve(buyer, quantity):
+        r = client.post(url, json={"quantity": quantity} if quantity else {}, headers=buyer.h)
+        return r.json()["quantity"] if r.status_code == 201 else 0
+
+    taken = at_once(*[lambda b=b, q=q: reserve(b, q) for b, q in zip(buyers, wanted, strict=True)])
+    assert 0 < sum(taken) <= 10

@@ -33,11 +33,16 @@ class Base(DeclarativeBase):
 
 
 def make_engine(url: str):
-    # See also: https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#concurrency-threading-pooling-behavior
-    options: dict = {"connect_args": {"check_same_thread": False}}
-    if url in ("sqlite://", "sqlite:///:memory:"):
-        options["poolclass"] = StaticPool
-    return create_engine(url, **options)
+    if url.startswith("sqlite"):
+        # See also: https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#concurrency-threading-pooling-behavior
+        options: dict = {"connect_args": {"check_same_thread": False}}
+        if url in ("sqlite://", "sqlite:///:memory:"):
+            options["poolclass"] = StaticPool
+        return create_engine(url, **options)
+    url = url.replace("postgres://", "postgresql://", 1).replace(
+        "postgresql://", "postgresql+psycopg://", 1
+    )
+    return create_engine(url, pool_pre_ping=True)
 
 
 engine = make_engine(settings.database_url)

@@ -220,6 +220,25 @@ def test_a_full_bin_lists_itself_when_the_rule_says_so(client, signup, device_ke
     )
 
 
+def test_a_reading_repeated_while_the_agents_are_still_talking_lists_once(
+    client, file_db, signup, device_key, monkeypatch
+):
+    aine = signup(bin_full_kg=2, auto_list_signals=True)
+    body = {"business_id": aine.id, **GROUNDS}
+    repeats = []
+
+    def slow_talks(db, listing):
+        again = client.post("/api/devices/readings", json=body, headers=device_key)
+        repeats.append(again.status_code)
+        return []
+
+    monkeypatch.setattr(signals, "after_publish", slow_talks)
+    assert client.post("/api/devices/readings", json=body, headers=device_key).status_code == 202
+    assert repeats == [202]
+    candles = signup("Liberties Candle Co", "The Liberties")
+    assert len(client.get("/api/listings", headers=candles.h).json()) == 1
+
+
 def test_a_full_bin_is_listed_without_asking_a_model_even_when_the_ai_is_live(
     client, signup, device_key, monkeypatch
 ):

@@ -1,7 +1,9 @@
+import time
+
 import pytest
 
-from app import ai
-from tests.conftest import JPEG
+from app import ai, listings
+from tests.conftest import JARS, JPEG, at_once
 
 
 def draft_photo(client, party, name="shelf.jpg", data=JPEG, kind="image/jpeg"):
@@ -164,6 +166,21 @@ def test_public_page_needs_no_sign_in_and_hides_drafts(client, signup, listing):
     assert body["seller"] == {"name": "Áine's Café", "area": "Stoneybatter", "face_url": None}
     assert "seller_id" not in body
     assert client.get(f"/api/public/listings/{draft['id']}").status_code == 404
+
+
+def test_publishing_twice_at_once_runs_the_agents_once(
+    client, file_db, signup, want, listing, monkeypatch
+):
+    aine = signup()
+    want(
+        signup("Liberties Candle Co", "The Liberties", monthly_budget_cents=6000),
+        JARS,
+    )
+    url = f"/api/listings/{listing(aine, publish=False)['id']}/publish"
+    agents = listings.after_publish
+    monkeypatch.setattr(listings, "after_publish", lambda db, x: time.sleep(0.3) or agents(db, x))
+    codes = at_once(*[lambda: client.post(url, headers=aine.h).status_code] * 2)
+    assert sorted(codes) == [200, 409]
 
 
 def test_a_listing_says_whether_it_came_from_words_or_a_photo(client, signup):

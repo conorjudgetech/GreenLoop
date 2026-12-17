@@ -1,3 +1,4 @@
+import time
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
@@ -6,6 +7,7 @@ from app import deals
 from app.ai import DUBLIN
 from app.db import utcnow
 from app.models import Deal, Listing, Want
+from tests.conftest import at_once
 
 
 def act(client, party, deal_id, action, **body):
@@ -372,6 +374,33 @@ def test_deleting_an_account_cancels_its_open_deals(client, db, agreed):
     assert detail(client, aine, deal_id)["status"] == "cancelled"
 
 
+def test_two_buyers_at_once_cannot_both_reserve_everything(
+    client, file_db, signup, listing, monkeypatch
+):
+    aine = signup()
+    buyers = [signup("Ringsend Upholstery", "Ringsend"), signup("Candle Co", "The Liberties")]
+    url = f"/api/listings/{listing(aine, '10 hessian coffee sacks')['listing']['id']}/reserve"
+    count = deals.available
+    monkeypatch.setattr(deals, "available", lambda db, item: time.sleep(0.3) or count(db, item))
+    codes = at_once(
+        *[lambda b=b: client.post(url, json={}, headers=b.h).status_code for b in buyers]
+    )
+    assert sorted(codes) == [201, 409]
+
+
+def test_both_owners_approving_at_the_same_moment_still_holds_the_money(client, file_db, agreed):
+    aine, candles, deal_id = agreed
+    client.post("/api/card/start", headers=candles.h)
+    done = at_once(
+        lambda: client.post(f"/api/deals/{deal_id}/approve", headers=aine.h),
+        lambda: client.post(f"/api/deals/{deal_id}/approve", headers=candles.h),
+    )
+    assert [r.status_code for r in done] == [200, 200]
+    deal = client.get(f"/api/deals/{deal_id}", headers=aine.h).json()
+    approvals = [e for e in deal["events"] if e["kind"] == "approved"]
+    assert (deal["status"], len(approvals)) == ("paid", 2)
+
+
 def test_the_money_is_held_when_the_seller_approves_last_and_the_buyer_has_a_card(client, agreed):
     aine, candles, deal_id = agreed
     client.post("/api/card/start", headers=candles.h)
@@ -385,6 +414,52 @@ def test_a_buyer_with_no_card_pays_after_the_seller_approves_last(client, agreed
     act(client, candles, deal_id, "approve")
     assert act(client, aine, deal_id, "approve").json()["deal"]["status"] == "approved"
     assert act(client, candles, deal_id, "approve").json()["deal"]["status"] == "paid"
+
+
+def test_two_scans_at_the_same_moment_complete_the_handover_once(client, file_db, agreed):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    code = pass_code(client, candles, deal_id)
+    codes = at_once(*[lambda: act(client, aine, deal_id, "scan", code=code).status_code] * 2)
+    assert sorted(codes) == [200, 409]
+    handed = [e for e in detail(client, aine, deal_id)["events"] if e["kind"] == "handed_over"]
+    assert len(handed) == 1
+
+
+def test_a_cancel_and_a_scan_at_the_same_moment_do_not_both_happen(client, file_db, agreed):
+    aine, candles, deal_id = agreed
+    approve_both(client, aine, candles, deal_id)
+    code = pass_code(client, candles, deal_id)
+    codes = at_once(
+        lambda: act(client, aine, deal_id, "scan", code=code).status_code,
+        lambda: act(client, candles, deal_id, "cancel").status_code,
+    )
+    assert sorted(codes) == [200, 409]
+    assert detail(client, aine, deal_id)["status"] in ("completed", "cancelled")
+
+
+def test_a_deal_approved_while_the_expiry_check_runs_is_not_expired(
+    client, file_db, agreed, monkeypatch
+):
+    aine, candles, deal_id = agreed
+    client.post("/api/card/start", headers=candles.h)
+    act(client, aine, deal_id, "approve")
+    clock = {"ahead": timedelta(0)}
+    monkeypatch.setattr(deals, "utcnow", lambda: utcnow() + clock["ahead"])
+    approve_as = deals.approve_as
+
+    def approve_slowly(*args):
+        clock["ahead"] = timedelta(hours=49)
+        time.sleep(0.5)
+        return approve_as(*args)
+
+    monkeypatch.setattr(deals, "approve_as", approve_slowly)
+    at_once(
+        lambda: act(client, candles, deal_id, "approve"),
+        lambda: time.sleep(0.2) or detail(client, aine, deal_id),
+    )
+    clock["ahead"] = timedelta(0)
+    assert detail(client, aine, deal_id)["status"] == "paid"
 
 
 def test_the_pass_has_a_number_the_item_and_who_it_is_from_and_for(client, agreed):

@@ -1,14 +1,15 @@
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace as NS
 
 import pytest
 from sqlalchemy import select
 
-from app import ai
+from app import agents, ai
 from app.agents import Talk, check_move, negotiate, rules_summary
 from app.config import settings
 from app.models import Deal, DealEvent
-from tests.conftest import JARS
+from tests.conftest import JARS, at_once
 
 
 def make_talk(
@@ -473,3 +474,15 @@ def test_a_first_move_that_accepts_is_an_offer_with_the_collection_time_from_the
     actor, kind, _, data = events[0]
     assert (actor, kind) == ("buyer_agent", "offer")
     assert data["pickup_at"].startswith(ai.next_pickup().isoformat()[:16])
+
+
+def test_two_sellers_listing_at_the_same_moment_cannot_spend_a_buyer_past_its_budget(
+    client, file_db, demo, signup, listing, monkeypatch
+):
+    aine, _ = demo
+    other = signup("Smithfield Coffee", "Smithfield")
+    talks = agents.negotiate
+    monkeypatch.setattr(agents, "negotiate", lambda talk: time.sleep(0.3) or talks(talk))
+    made = at_once(lambda: listing(aine), lambda: listing(other))
+    spent = sum(deal["price_cents"] for body in made for deal in body["deals"])
+    assert 0 < spent <= 6000

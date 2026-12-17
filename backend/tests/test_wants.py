@@ -2,6 +2,7 @@ from app import agents, ai
 from app.config import settings
 from app.models import Listing
 from app.wants import find_matches
+from tests.conftest import at_once
 
 JARS = "glass jars or cups for candle making, 200 to 300 ml"
 
@@ -160,6 +161,22 @@ def test_a_request_with_no_count_stays_open_after_a_match(client, signup, listin
     made = client.post("/api/wants", json={**BOARDS, "max_price_cents": 900}, headers=aine.h).json()
     assert "deal_id" in made
     assert [w["id"] for w in client.get("/api/wants", headers=aine.h).json()] == [made["id"]]
+
+
+def test_two_requests_at_the_same_moment_do_not_both_get_the_one_lot(
+    client, file_db, signup, listing
+):
+    workshop = signup("Liberties Furniture Workshop", "The Liberties")
+    listing(workshop, "8 serving boards (seconds)")
+    buyers = [
+        signup(name, "Smithfield", monthly_budget_cents=10000)
+        for name in ("Finch and Marrow Deli", "Smithfield Community Kitchen")
+    ]
+    body = {**BOARDS, "max_price_cents": 900}
+    made = at_once(
+        *[lambda b=b: client.post("/api/wants", json=body, headers=b.h).json() for b in buyers]
+    )
+    assert len([want for want in made if want.get("deal_id")]) == 1
 
 
 def test_a_new_request_locks_every_listing_it_may_take_in_one_order_before_any_talk(

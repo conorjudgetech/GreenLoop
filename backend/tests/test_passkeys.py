@@ -2,6 +2,7 @@ import hashlib
 import json
 import secrets
 import struct
+import time
 from datetime import timedelta
 
 import pytest
@@ -10,9 +11,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import func, select, update
 from webauthn.helpers import bytes_to_base64url, encode_cbor
 
+from app import deals
 from app.config import Settings, settings
 from app.db import utcnow
 from app.models import Deal, Passkey, PasskeyChallenge
+from tests.conftest import at_once
 
 ORIGIN = "http://localhost:5301"
 
@@ -278,6 +281,28 @@ def test_a_removal_signed_on_another_site_is_refused(client, signup):
     answer = device.get(removal(client, aine, passkey_id), "https://greenloop.example")
     assert refused(remove(client, aine, passkey_id, answer))
     assert only_passkey(client, aine) == passkey_id
+
+
+def test_both_owners_approving_with_passkeys_at_the_same_moment_still_holds_the_money(
+    client, file_db, agreed, monkeypatch
+):
+    aine, candles, deal_id = agreed
+    client.post("/api/card/start", headers=candles.h)
+    parties = [(party, add_passkey(client, party)) for party in (aine, candles)]
+    answers = [
+        (party, device.get(ask(client, party, deal_id).json()["options"]))
+        for party, device in parties
+    ]
+    approve_as = deals.approve_as
+    monkeypatch.setattr(deals, "approve_as", lambda *args: time.sleep(0.3) or approve_as(*args))
+    done = at_once(
+        *[
+            lambda party=party, answer=answer: approve(client, party, deal_id, answer)
+            for party, answer in answers
+        ]
+    )
+    assert [r.status_code for r in done] == [200, 200]
+    assert client.get(f"/api/deals/{deal_id}", headers=aine.h).json()["status"] == "paid"
 
 
 def test_a_priced_deal_needs_no_passkey_when_the_business_has_none(client, agreed):

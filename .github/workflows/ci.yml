@@ -24,6 +24,45 @@ jobs:
         env:
           DATABASE_URL: sqlite:///ci.db
 
+  backend-postgres:
+    runs-on: ubuntu-latest
+    # Source: https://docs.github.com/en/actions/tutorials/use-containerized-services/create-postgresql-service-containers#configuring-the-runner-job-for-jobs-directly-on-the-runner-machine
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.12 && uv pip install -r requirements-dev.txt
+      - run: createdb tests && createdb greenloop
+      - run: .venv/bin/pytest
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tests
+      - name: Migrate and seed a fresh database twice
+        run: |
+          .venv/bin/alembic upgrade head
+          .venv/bin/alembic check
+          .venv/bin/python -m app.seed
+          .venv/bin/python -m app.seed
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/greenloop
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

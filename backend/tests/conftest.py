@@ -7,8 +7,9 @@ os.environ["GEOCODER_URL"] = ""
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
 
-from app.db import Base, engine
+from app.db import Base, engine, get_db, make_engine
 from app.main import app
 
 
@@ -123,6 +124,24 @@ def agreed(demo, listing):
     aine, candles = demo
     published = listing(aine)
     return aine, candles, published["deals"][0]["id"]
+
+
+@pytest.fixture
+def file_db(tmp_path):
+    if os.environ.get("TEST_DATABASE_URL"):
+        yield
+        return
+    file_engine = make_engine(f"sqlite:///{tmp_path / 'race.db'}")
+    Base.metadata.create_all(file_engine)
+    sessions = sessionmaker(file_engine, expire_on_commit=False)
+
+    def file_session():
+        with sessions() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = file_session
+    yield
+    app.dependency_overrides.clear()
 
 
 def at_once(*calls):
