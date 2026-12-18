@@ -4,6 +4,7 @@ import { api } from './api'
 import { RequireAuth } from './auth'
 import { Login, Register, SignedIn } from './screens/Auth'
 import { BrowseScreen, ItemScreen } from './screens/Browse'
+import { BusinessScreen } from './screens/Business'
 import { Landing } from './screens/Landing'
 import { NewScreen } from './screens/New'
 import { PublicListing } from './screens/Public'
@@ -14,6 +15,7 @@ const SIGNED_IN: [string, ReactElement][] = [
   ['/browse', <BrowseScreen />],
   ['/browse/:id', <ItemScreen />],
   ['/listings/:id', <ItemScreen />],
+  ['/businesses/:id', <BusinessScreen />],
   ['/requests/:id', <RequestScreen />],
 ]
 
