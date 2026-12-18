@@ -2,6 +2,7 @@ import { useEffect, type ReactElement } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api } from './api'
 import { RequireAuth } from './auth'
+import { Login, Register, SignedIn } from './screens/Auth'
 import { Landing } from './screens/Landing'
 import { PublicListing } from './screens/Public'
 
@@ -14,6 +15,9 @@ export function App() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route path="/signed-in" element={<SignedIn />} />
       <Route path="/p/:id" element={<PublicListing />} />
       {SIGNED_IN.map(([path, screen]) => <Route key={path} path={path} element={<RequireAuth>{screen}</RequireAuth>} />)}
       <Route path="*" element={<Navigate to="/" replace />} />
