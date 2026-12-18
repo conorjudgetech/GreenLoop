@@ -14,6 +14,7 @@ import { NewScreen } from './screens/New'
 import { PublicListing } from './screens/Public'
 import { RequestScreen } from './screens/Request'
 import { ScanScreen } from './screens/Scan'
+import { SettingsScreen } from './screens/Settings'
 
 const SIGNED_IN: [string, ReactElement][] = [
   ['/home', <HomeScreen />],
@@ -29,6 +30,7 @@ const SIGNED_IN: [string, ReactElement][] = [
   ['/businesses/:id', <BusinessScreen />],
   ['/requests/:id', <RequestScreen />],
   ['/impact', <ActivityScreen />],
+  ['/settings', <SettingsScreen />],
   ['/bag/:id', <BagScreen />],
 ]
 
