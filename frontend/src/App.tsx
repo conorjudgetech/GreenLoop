@@ -3,10 +3,14 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api } from './api'
 import { RequireAuth } from './auth'
 import { Login, Register, SignedIn } from './screens/Auth'
+import { BrowseScreen, ItemScreen } from './screens/Browse'
 import { Landing } from './screens/Landing'
 import { PublicListing } from './screens/Public'
 
 const SIGNED_IN: [string, ReactElement][] = [
+  ['/browse', <BrowseScreen />],
+  ['/browse/:id', <ItemScreen />],
+  ['/listings/:id', <ItemScreen />],
 ]
 
 export function App() {
