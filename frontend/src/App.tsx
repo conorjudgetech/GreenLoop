@@ -10,12 +10,15 @@ import { Landing } from './screens/Landing'
 import { NewScreen } from './screens/New'
 import { PublicListing } from './screens/Public'
 import { RequestScreen } from './screens/Request'
+import { ScanScreen } from './screens/Scan'
 
 const SIGNED_IN: [string, ReactElement][] = [
   ['/new', <NewScreen />],
   ['/deals/:id', <DealScreen />],
   ['/deals/:id/history', <HistoryScreen />],
   ['/deals/:id/pass', <PassScreen />],
+  ['/scan/bags/:bag', <ScanScreen />],
+  ['/scan/:id', <ScanScreen />],
   ['/browse', <BrowseScreen />],
   ['/browse/:id', <ItemScreen />],
   ['/listings/:id', <ItemScreen />],
