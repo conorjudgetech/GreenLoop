@@ -4,6 +4,7 @@ import { api } from './api'
 import { RequireAuth } from './auth'
 import { Login, Register, SignedIn } from './screens/Auth'
 import { BagPage, BagScreen, BagsScreen, OrderPage } from './screens/Bags'
+import { ActivityScreen } from './screens/Activity'
 import { BrowseScreen, ItemScreen } from './screens/Browse'
 import { BusinessScreen } from './screens/Business'
 import { DealScreen, HistoryScreen, PassScreen } from './screens/Deal'
@@ -27,6 +28,7 @@ const SIGNED_IN: [string, ReactElement][] = [
   ['/listings/:id', <ItemScreen />],
   ['/businesses/:id', <BusinessScreen />],
   ['/requests/:id', <RequestScreen />],
+  ['/impact', <ActivityScreen />],
   ['/bag/:id', <BagScreen />],
 ]
 
