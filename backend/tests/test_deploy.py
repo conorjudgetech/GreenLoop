@@ -189,6 +189,14 @@ def test_a_missing_jwt_secret_stops_the_deployment():
     assert code == 1 and "JWT_SECRET" in out
 
 
+@pytest.mark.parametrize("name", ["deploy.yml", "compare-models.yml", "checks.yml"])
+def test_every_azure_workflow_signs_in_with_openid_connect_and_no_key(name):
+    assert workflow(name)["permissions"] == {"id-token": "write", "contents": "read"}
+    [login] = [s for s in steps(name) if s.get("uses") == "azure/login@v2"]
+    assert set(login["with"]) == {"client-id", "tenant-id", "subscription-id"}
+    assert "AZURE_OPENAI_KEY" not in (WORKFLOWS / name).read_text()
+
+
 AZ = """#!/bin/bash
 echo "az $*" >> "$LOG"
 [ "$2" != create ] || touch "$LOG.app"
@@ -232,6 +240,75 @@ def test_the_wait_and_the_summary_use_the_address_of_the_app_step():
     assert step("deploy.yml", "Wait for the app to answer")["env"] == {
         "ADDRESS": "${{ steps.app.outputs.address }}"
     }
+
+
+def journey_steps():
+    return workflow("checks.yml")["jobs"]["journey"]["steps"]
+
+
+def test_the_checks_start_on_a_push_to_the_checks_branch_or_by_hand():
+    starts = workflow("checks.yml")[True]
+    assert starts["push"] == {"branches": ["checks"]}
+    assert "workflow_dispatch" in starts
+
+
+def test_the_model_comparison_also_runs_on_a_push_to_the_checks_branch_with_its_default_models():
+    starts = workflow("compare-models.yml")[True]
+    assert starts["push"] == {"branches": ["checks"]}
+    default = starts["workflow_dispatch"]["inputs"]["models"]["default"]
+    [compare] = [s for s in steps("compare-models.yml") if "MODELS" in s.get("env", {})]
+    assert compare["env"]["MODELS"] == f"${{{{ inputs.models || '{default}' }}}}"
+
+
+def test_the_check_jobs_do_not_wait_for_each_other():
+    jobs = workflow("checks.yml")["jobs"]
+    assert set(jobs) == {"payments", "journey"}
+    assert not any("needs" in job for job in jobs.values())
+
+
+def test_the_payments_job_takes_its_key_from_the_stripe_secret_and_needs_it_for_every_step():
+    job = workflow("checks.yml")["jobs"]["payments"]
+    assert job["env"] == {"STRIPE_CHECK_KEY": "${{ secrets.STRIPE_SECRET_KEY }}"}
+    [say, *rest] = job["steps"]
+    assert say["if"] == "env.STRIPE_CHECK_KEY == ''" and "GITHUB_STEP_SUMMARY" in say["run"]
+    assert all(s["if"] == "env.STRIPE_CHECK_KEY != ''" for s in rest)
+    assert "tests/test_stripe_test_mode.py" in rest[-1]["run"]
+
+
+def test_without_a_reset_key_the_journey_stops_with_one_line():
+    script = journey_steps()[0]["run"]
+    env = {"RESET_KEY": "", "PATH": "/usr/bin:/bin"}
+    done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+    assert done.returncode == 1 and done.stdout.count("\n") == 1
+    assert done.stdout.startswith("::error::") and "RESET_KEY" in done.stdout
+
+
+def test_the_journey_resets_before_the_browser_checks_and_always_leaves_a_thursday_morning():
+    names = [s.get("name") for s in journey_steps()]
+    before = names.index("Put the demo data back to the start")
+    checks = names.index("Run the browser checks")
+    after = names.index("Leave the app on a Thursday morning")
+    assert before < checks < after == len(names) - 2
+    assert names[-1] == "Show the app's recent log"
+    assert journey_steps()[-1]["if"].startswith("failure()")
+    assert journey_steps()[after]["if"] == "always() && steps.before.outcome == 'success'"
+    assert journey_steps()[before]["id"] == "before"
+    assert "/api/demo/reset" in journey_steps()[before]["run"]
+    run = journey_steps()[after]["run"]
+    assert run.startswith("set -o pipefail") and "scripts.morning" in run
+    assert run.index("scripts.morning") < run.index("/api/demo/reset")
+    for index in (before, after):
+        assert journey_steps()[index]["env"] == {"RESET_KEY": "${{ secrets.RESET_KEY }}"}
+
+
+def test_the_journey_runs_the_browser_checks_against_the_address_it_found():
+    step = [s for s in journey_steps() if s.get("name") == "Run the browser checks"][0]
+    assert step["env"] == {"E2E_URL": "${{ env.ADDRESS }}"}
+    found = [s for s in journey_steps() if s.get("name") == "Find the app's address"][0]
+    assert "PUBLIC_URL" in found["run"]
+    job = workflow("checks.yml")["jobs"]["journey"]
+    assert "APP_HOST" not in job["env"]
+    assert job["concurrency"] == workflow("deploy.yml")["concurrency"] == "deploy"
 
 
 DOMAIN = "Put the app on its domain when the DNS records are in place"
@@ -285,3 +362,40 @@ def test_a_bound_domain_becomes_app_host_and_a_missing_one_lets_the_deployment_g
 def test_app_host_none_skips_the_domain(tmp_path):
     done, env, summary = put_on_domain(tmp_path, "none", 0)
     assert done.returncode == 0 and "bound" not in done.stdout and env == summary == ""
+
+
+CHECKS_AZ = """#!/bin/bash
+echo "$ADDRESS_SET"
+"""
+
+
+@pytest.mark.parametrize("address, code", [("https://greenloop.ie", 0), ("", 1)])
+def test_the_checks_use_the_address_the_app_was_deployed_with(tmp_path, address, code):
+    (tmp_path / "az").write_text(CHECKS_AZ)
+    (tmp_path / "az").chmod(0o755)
+    found = [s for s in journey_steps() if s.get("name") == "Find the app's address"][0]
+    env = {
+        "PATH": f"{tmp_path}:/usr/bin:/bin",
+        "ADDRESS_SET": address,
+        "GROUP": "greenloop",
+        "APP": "greenloop",
+        "GITHUB_ENV": str(tmp_path / "env"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    done = subprocess.run(
+        ["bash", "-e", "-c", found["run"]], env=env, capture_output=True, text=True
+    )
+    assert done.returncode == code, done.stderr
+    if address:
+        assert (tmp_path / "env").read_text() == f"ADDRESS={address}\n"
+    assert "env[?name=='PUBLIC_URL'].value | [0]" in found["run"]
+
+
+@pytest.mark.parametrize("name", ["deploy.yml", "checks.yml", "compare-models.yml"])
+def test_every_job_that_signs_in_to_azure_installs_a_missing_extension_without_asking(name):
+    flow = workflow(name)
+    for job in flow["jobs"].values():
+        if any(s.get("uses") == "azure/login@v2" for s in job["steps"]):
+            env = flow.get("env", {}) | job.get("env", {})
+            assert env["AZURE_EXTENSION_USE_DYNAMIC_INSTALL"] == "yes_without_prompt"
+            assert env["AZURE_EXTENSION_RUN_AFTER_DYNAMIC_INSTALL"] == "true"

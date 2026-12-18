@@ -1,0 +1,124 @@
+name: checks
+
+on:
+  # Source: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore
+  push:
+    branches: [checks]
+  # Source: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch
+  workflow_dispatch:
+
+# Source: https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  payments:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      STRIPE_CHECK_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+    steps:
+      - name: Say so when there is no Stripe key
+        if: env.STRIPE_CHECK_KEY == ''
+        working-directory: .
+        run: |
+          echo "Payments: not checked, as the repository has no STRIPE_SECRET_KEY." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        if: env.STRIPE_CHECK_KEY != ''
+      - uses: astral-sh/setup-uv@v5
+        if: env.STRIPE_CHECK_KEY != ''
+      - if: env.STRIPE_CHECK_KEY != ''
+        run: uv venv --python 3.12 && uv pip install -r requirements-dev.txt
+      - name: Check the payments against Stripe's test mode
+        if: env.STRIPE_CHECK_KEY != ''
+        run: |
+          .venv/bin/pytest -v tests/test_stripe_test_mode.py | tee pytest.out
+          echo "Payments: $(tail -1 pytest.out | tr -d '=')" >> "$GITHUB_STEP_SUMMARY"
+
+  journey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency: deploy
+    env:
+      GROUP: greenloop
+      APP: greenloop
+      # Source: https://learn.microsoft.com/en-us/cli/azure/azure-cli-configuration?view=azure-cli-latest#cli-configuration-values-and-environment-variables
+      AZURE_EXTENSION_USE_DYNAMIC_INSTALL: yes_without_prompt
+      AZURE_EXTENSION_RUN_AFTER_DYNAMIC_INSTALL: "true"
+    steps:
+      - name: Stop when there is no reset key
+        env:
+          RESET_KEY: ${{ secrets.RESET_KEY }}
+        run: |
+          if [ -z "$RESET_KEY" ]; then
+            echo "::error::The repository has no RESET_KEY, so the demo data cannot be put back and the checks did not run."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      # Source: https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Find the app's address
+        run: |
+          # Source: https://learn.microsoft.com/en-us/cli/azure/containerapp?view=azure-cli-latest#az-containerapp-show
+          address=$(az containerapp show --resource-group "$GROUP" --name "$APP" \
+            --query "properties.template.containers[0].env[?name=='PUBLIC_URL'].value | [0]" -o tsv)
+          if [ -z "$address" ]; then
+            echo "::error::The app $APP has no address yet. Deploy it first."
+            exit 1
+          fi
+          echo "ADDRESS=$address" >> "$GITHUB_ENV"
+          echo "Checked $address" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Put the demo data back to the start
+        id: before
+        env:
+          RESET_KEY: ${{ secrets.RESET_KEY }}
+        run: |
+          curl -fsS -X POST "$ADDRESS/api/demo/reset" -H "X-Reset-Key: $RESET_KEY"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: frontend
+
+      - name: Run the browser checks
+        working-directory: frontend
+        env:
+          E2E_URL: ${{ env.ADDRESS }}
+        run: npx playwright test
+
+      - uses: astral-sh/setup-uv@v5
+        if: always() && steps.before.outcome == 'success'
+
+      - name: Leave the app on a Thursday morning
+        if: always() && steps.before.outcome == 'success'
+        working-directory: backend
+        env:
+          RESET_KEY: ${{ secrets.RESET_KEY }}
+        run: |
+          set -o pipefail
+          uv venv --python 3.12 && uv pip install -r requirements.txt
+          if ! .venv/bin/python -m scripts.morning --url "$ADDRESS" | tee -a "$GITHUB_STEP_SUMMARY"; then
+            curl -fsS -X POST "$ADDRESS/api/demo/reset" -H "X-Reset-Key: $RESET_KEY"
+            exit 1
+          fi
+
+      - name: Show the app's recent log
+        if: failure() && steps.before.outcome == 'success'
+        run: |
+          # Source: https://learn.microsoft.com/en-us/cli/azure/containerapp/logs?view=azure-cli-latest#az-containerapp-logs-show
+          az containerapp logs show --resource-group "$GROUP" --name "$APP" \
+            --type console --tail 300 --format text
