@@ -1,6 +1,7 @@
 import { useEffect, type ReactElement } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api } from './api'
+import { AdminScreen } from './screens/Admin'
 import { RequireAuth } from './auth'
 import { Login, Register, SignedIn } from './screens/Auth'
 import { BagPage, BagScreen, BagsScreen, OrderPage } from './screens/Bags'
@@ -30,6 +31,7 @@ const SIGNED_IN: [string, ReactElement][] = [
   ['/browse/:id', <ItemScreen />],
   ['/listings/:id', <ItemScreen />],
   ['/businesses/:id', <BusinessScreen />],
+  ['/admin', <AdminScreen />],
   ['/requests/:id', <RequestScreen />],
   ['/impact', <ActivityScreen />],
   ['/settings', <SettingsScreen />],
