@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api } from './api'
 import { RequireAuth } from './auth'
 import { Login, Register, SignedIn } from './screens/Auth'
+import { BagPage, BagScreen, BagsScreen, OrderPage } from './screens/Bags'
 import { BrowseScreen, ItemScreen } from './screens/Browse'
 import { BusinessScreen } from './screens/Business'
 import { DealScreen, HistoryScreen, PassScreen } from './screens/Deal'
@@ -26,6 +27,7 @@ const SIGNED_IN: [string, ReactElement][] = [
   ['/listings/:id', <ItemScreen />],
   ['/businesses/:id', <BusinessScreen />],
   ['/requests/:id', <RequestScreen />],
+  ['/bag/:id', <BagScreen />],
 ]
 
 export function App() {
@@ -38,6 +40,9 @@ export function App() {
       <Route path="/register" element={<Register />} />
       <Route path="/signed-in" element={<SignedIn />} />
       <Route path="/p/:id" element={<PublicListing />} />
+      <Route path="/bags" element={<BagsScreen />} />
+      <Route path="/bags/:id" element={<BagPage />} />
+      <Route path="/orders/:token" element={<OrderPage />} />
       {SIGNED_IN.map(([path, screen]) => <Route key={path} path={path} element={<RequireAuth>{screen}</RequireAuth>} />)}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
