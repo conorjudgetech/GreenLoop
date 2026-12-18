@@ -6,6 +6,7 @@ import { Login, Register, SignedIn } from './screens/Auth'
 import { BrowseScreen, ItemScreen } from './screens/Browse'
 import { BusinessScreen } from './screens/Business'
 import { DealScreen, HistoryScreen, PassScreen } from './screens/Deal'
+import { HomeScreen } from './screens/Home'
 import { Landing } from './screens/Landing'
 import { NewScreen } from './screens/New'
 import { PublicListing } from './screens/Public'
@@ -13,6 +14,7 @@ import { RequestScreen } from './screens/Request'
 import { ScanScreen } from './screens/Scan'
 
 const SIGNED_IN: [string, ReactElement][] = [
+  ['/home', <HomeScreen />],
   ['/new', <NewScreen />],
   ['/deals/:id', <DealScreen />],
   ['/deals/:id/history', <HistoryScreen />],
