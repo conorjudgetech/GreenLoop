@@ -7,12 +7,14 @@ import { BrowseScreen, ItemScreen } from './screens/Browse'
 import { Landing } from './screens/Landing'
 import { NewScreen } from './screens/New'
 import { PublicListing } from './screens/Public'
+import { RequestScreen } from './screens/Request'
 
 const SIGNED_IN: [string, ReactElement][] = [
   ['/new', <NewScreen />],
   ['/browse', <BrowseScreen />],
   ['/browse/:id', <ItemScreen />],
   ['/listings/:id', <ItemScreen />],
+  ['/requests/:id', <RequestScreen />],
 ]
 
 export function App() {
