@@ -5,9 +5,11 @@ import { RequireAuth } from './auth'
 import { Login, Register, SignedIn } from './screens/Auth'
 import { BrowseScreen, ItemScreen } from './screens/Browse'
 import { Landing } from './screens/Landing'
+import { NewScreen } from './screens/New'
 import { PublicListing } from './screens/Public'
 
 const SIGNED_IN: [string, ReactElement][] = [
+  ['/new', <NewScreen />],
   ['/browse', <BrowseScreen />],
   ['/browse/:id', <ItemScreen />],
   ['/listings/:id', <ItemScreen />],
