@@ -13,6 +13,7 @@ import { Landing } from './screens/Landing'
 import { NewScreen } from './screens/New'
 import { PublicListing } from './screens/Public'
 import { RequestScreen } from './screens/Request'
+import { RoundScreen } from './screens/Round'
 import { ScanScreen } from './screens/Scan'
 import { SettingsScreen } from './screens/Settings'
 
@@ -24,6 +25,7 @@ const SIGNED_IN: [string, ReactElement][] = [
   ['/deals/:id/pass', <PassScreen />],
   ['/scan/bags/:bag', <ScanScreen />],
   ['/scan/:id', <ScanScreen />],
+  ['/round/:day', <RoundScreen />],
   ['/browse', <BrowseScreen />],
   ['/browse/:id', <ItemScreen />],
   ['/listings/:id', <ItemScreen />],
