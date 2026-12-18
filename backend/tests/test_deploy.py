@@ -113,6 +113,50 @@ def test_an_unknown_choice_stops_the_deployment(tmp_path, ai, payments):
     assert code == 1 and chosen == [] and "::error::" in out
 
 
+def read_settings():
+    return set(re.findall(r'e\.get\("([A-Z_]+)"', (ROOT / "backend/app/config.py").read_text()))
+
+
+def readme_settings():
+    text = (ROOT / "deploy/README.md").read_text()
+    section = text.split("## Settings")[1].split("\n## ")[0]
+    return set(re.findall(r"`([A-Z_]+)`", section))
+
+
+def test_every_setting_the_app_reads_is_accounted_for_in_the_deployment_notes():
+    assert read_settings() - readme_settings() == set()
+    assert "AZURE_CLIENT_ID" in readme_settings()
+
+
+def test_every_setting_the_notes_say_the_workflow_sets_reaches_the_container():
+    script = step("deploy.yml", "Create or update the container app")["run"]
+    image = (ROOT / "Dockerfile").read_text()
+    for name in (
+        "DEMO_MODE",
+        "AI_MODE",
+        "PAYMENTS_MODE",
+        "DATABASE_URL",
+        "JWT_SECRET",
+        "DEVICE_KEY",
+        "RESET_KEY",
+        "PUBLIC_URL",
+        "CORS_ORIGINS",
+        "AZURE_OPENAI_ENDPOINT",
+        "AZURE_OPENAI_DEPLOYMENT",
+        "AZURE_CLIENT_ID",
+        "AI_READ_ORDER",
+        "AI_MOVE_ORDER",
+        "DEMO_CARELESS_SELLER",
+        "PASSKEYS",
+        "GEMINI_API_KEY",
+        "STRIPE_SECRET_KEY",
+        "STRIPE_WEBHOOK_SECRET",
+    ):
+        assert f"{name}=" in script, name
+    for name in ("ENV", "WEB_DIR"):
+        assert f" {name}=" in image, name
+
+
 def test_square_settings_reach_the_container_when_they_are_there():
     script = step("deploy.yml", "Create or update the container app")
     assert workflow("deploy.yml")["env"]["SQUARE_MODE"] == "${{ vars.SQUARE_MODE }}"
@@ -240,6 +284,29 @@ def test_the_wait_and_the_summary_use_the_address_of_the_app_step():
     assert step("deploy.yml", "Wait for the app to answer")["env"] == {
         "ADDRESS": "${{ steps.app.outputs.address }}"
     }
+
+
+def readme_steps():
+    text = (ROOT / "deploy/README.md").read_text()
+    return {int(n): title for n, title in re.findall(r"^(\d+)\. (.*)$", text, re.M)}
+
+
+def test_the_domain_comes_after_the_first_deployment_and_before_the_live_models():
+    steps_ = readme_steps()
+    assert list(steps_) == list(range(1, len(steps_) + 1))
+    assert steps_[4].startswith("Deploy,") and steps_[5] == "Put the app on greenloop.ie."
+    assert steps_[6].startswith("Turn on the live models")
+
+
+def test_every_step_named_by_number_is_the_step_meant():
+    text = (ROOT / "deploy/README.md").read_text() + (ROOT / "deploy/bootstrap.sh").read_text()
+    steps_ = readme_steps()
+    assert "deploy them with step 4 instead" in text and steps_[4].startswith("Deploy,")
+    assert "picks up steps 5, 6 and 7" in text and steps_[7].startswith("Turn on Stripe")
+    assert "back to the start (step 9)" in text and steps_[9].startswith("Put the demo data back")
+    assert "Do this after step 8" in text and steps_[8].startswith("Deploy again")
+    assert "Steps 6 and 7 turn on the live models and Stripe." in text
+    assert set(map(int, re.findall(r"[Ss]teps? (\d+)", text))) <= set(steps_)
 
 
 def journey_steps():
@@ -389,6 +456,20 @@ def test_the_checks_use_the_address_the_app_was_deployed_with(tmp_path, address,
     if address:
         assert (tmp_path / "env").read_text() == f"ADDRESS={address}\n"
     assert "env[?name=='PUBLIC_URL'].value | [0]" in found["run"]
+
+
+def test_the_domain_step_says_the_deployment_binds_it_and_how_to_choose_or_turn_it_off():
+    text = (ROOT / "deploy/README.md").read_text()
+    section = text.split("5. Put the app on greenloop.ie.")[1].split("\n6. ")[0]
+    for words in (
+        "The bootstrap ends by printing two DNS records",
+        "Every deployment looks",
+        "./deploy/domain.sh",
+        "`APP_HOST`",
+        "`none` turns the domain off",
+        "Add passkeys on the devices and the Stripe webhook only once",
+    ):
+        assert words in section, words
 
 
 @pytest.mark.parametrize("name", ["deploy.yml", "checks.yml", "compare-models.yml"])
