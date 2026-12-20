@@ -105,6 +105,12 @@ def test_ask_falls_back_to_the_second_model(monkeypatch, live_mode):
     assert answer.text == "Hello" and model == "model-1"
 
 
+def test_an_accent_the_model_broke_into_a_control_character_is_mended(monkeypatch, live_mode):
+    fake_providers(monkeypatch, r'{"text": "caf\u0000e9 for \u0001c1ine and Se\u001fe1n\u0000"}')
+    answer, _ = ai.ask("Write", Reply)
+    assert answer.text == "café for Áine and Seán"
+
+
 def test_each_model_call_is_kept_with_its_tokens_and_whether_it_worked(db, monkeypatch, live_mode):
     fake_providers(monkeypatch, "not json", '{"text": "Hello"}')
     ai.ask("Write", Reply, (b"\xff\xd8", "image/jpeg"))

@@ -225,6 +225,12 @@ def record(kind: str, model: str, ok: bool, used: tuple[int, int], started: floa
         log.warning("Could not record a model call: %s", type(exc).__name__)
 
 
+def mend_escapes(text: str) -> str:
+    # Source: https://research.giskard.ai/blog/structured-output/
+    text = re.sub(r"\\u00[01][0-9a-fA-F]([0-9a-fA-F]{2})", r"\\u00\1", text)
+    return text.replace("\\u0000", "")
+
+
 def ask[T: BaseModel](
     prompt: str, schema: type[T], image: tuple[bytes, str] | None = None, order: str = ""
 ) -> tuple[T | None, str]:
@@ -234,7 +240,7 @@ def ask[T: BaseModel](
         try:
             text, *used = call(prompt, schema, image)
             text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
-            answer = schema.model_validate_json(text)
+            answer = schema.model_validate_json(mend_escapes(text))
         except Exception as exc:
             log.warning("AI call to %s failed: %s", model, type(exc).__name__)
             record(kind, model, False, tuple(used), started)
