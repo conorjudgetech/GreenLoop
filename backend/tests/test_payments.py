@@ -185,6 +185,7 @@ def test_a_new_stripe_account_can_take_transfers_and_gets_the_express_dashboard(
     aine = db.get(Business, signup().id)
     assert payments.new_account(aine, stripe) == "acct_456"
     assert (asked["display_name"], asked["dashboard"]) == (aine.name, "express")
+    assert asked["contact_email"] == aine.email
     assert asked["identity"] == {"country": "ie"}
     transfers = asked["configuration"]["recipient"]["capabilities"]["stripe_balance"]
     assert transfers == {"stripe_transfers": {"requested": True}}

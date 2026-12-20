@@ -112,6 +112,7 @@ def new_account(business: Business, stripe) -> str:
         "/v2/core/accounts",
         stripe_version=ACCOUNTS_VERSION,
         display_name=business.name,
+        contact_email=business.email,
         identity={"country": "ie"},
         dashboard="express",
         defaults={
