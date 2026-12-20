@@ -12,6 +12,7 @@ import { DealScreen, HistoryScreen, PassScreen } from './screens/Deal'
 import { HomeScreen } from './screens/Home'
 import { Landing } from './screens/Landing'
 import { NewScreen } from './screens/New'
+import { Privacy } from './screens/Privacy'
 import { PublicListing } from './screens/Public'
 import { RequestScreen } from './screens/Request'
 import { RoundScreen } from './screens/Round'
@@ -44,6 +45,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route path="/privacy" element={<Privacy />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/signed-in" element={<SignedIn />} />

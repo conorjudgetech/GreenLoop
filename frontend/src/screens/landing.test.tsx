@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { api, token } from '../api'
 import { Landing } from './Landing'
+import { Privacy } from './Privacy'
 import { PublicListing } from './Public'
 
 vi.mock('../api', async (orig) => {
@@ -33,6 +34,21 @@ describe('Landing', () => {
       ['Create account', '/register'], ['Sign in', '/login'], ['See today’s bags', '/bags'],
     ])
     expect(screen.queryByRole('img')).toBeNull()
+  })
+
+  it('links to the privacy page from its footer', () => {
+    show('/', '/', <Landing />)
+    expect(within(screen.getByRole('contentinfo')).getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
+  })
+
+  it('has a privacy page that says what Google sign-in gives GreenLoop and who else sees data', () => {
+    show('/privacy', '/privacy', <Privacy />)
+    expect(screen.getByRole('heading', { name: 'Google and Microsoft sign-in' })).toBeInTheDocument()
+    const sharing = screen.getByText(/^We share only the data each service needs/)
+    for (const service of ['Azure OpenAI', 'Gemini', 'Stripe', 'Square', 'Gophr', 'Brevo', 'Photon', 'OpenFreeMap']) {
+      expect(sharing).toHaveTextContent(service)
+    }
+    expect(screen.getByRole('link', { name: 'greenloop-support@googlegroups.com' })).toHaveAttribute('href', 'mailto:greenloop-support@googlegroups.com')
   })
 
   it('sends someone signed in to Home', () => {

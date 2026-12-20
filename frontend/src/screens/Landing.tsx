@@ -19,6 +19,9 @@ export function Landing() {
         </div>
         <Link to="/bags" className="mt-6 flex h-11 items-center text-[16px] font-semibold text-brand no-underline">See today’s bags</Link>
       </main>
+      <footer className="flex justify-center pb-[max(env(safe-area-inset-bottom),16px)]">
+        <Link to="/privacy" className="flex h-11 items-center text-[14px] text-mute">Privacy</Link>
+      </footer>
     </div>
   )
 }
