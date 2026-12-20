@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -61,6 +62,12 @@ def test_before_the_demo_nothing_needs_aine_and_her_handovers_are_done(client, p
 def test_every_demo_business_has_a_card_on_file(client, people):
     me = client.get("/api/me", headers=people["workshop"]).json()
     assert (me["card_brand"], me["card_last4"]) == ("visa", "4242")
+
+
+def test_every_demo_business_has_its_own_phone_number_from_ofcoms_drama_range(db, people):
+    phones = list(db.scalars(select(Business.phone)))
+    assert all(re.fullmatch(r"\+44 7700 900\d{3}", phone) for phone in phones)
+    assert len(set(phones)) == len(phones)
 
 
 def test_the_four_owners_have_their_faces(client, people):

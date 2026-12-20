@@ -613,8 +613,13 @@ def sold_bag(db: Session, cafe: Business, days_ago: int) -> None:
         )
 
 
+# Source: https://www.ofcom.org.uk/phones-and-broadband/phone-numbers/numbers-for-drama
+def drama_phone(n: int) -> str:
+    return f"+44 7700 900{n:03d}"
+
+
 def add_neighbours(db: Session, password_hash: str) -> None:
-    for handle, name, area, (lat, lon), offers, wants in NEIGHBOURS:
+    for n, (handle, name, area, (lat, lon), offers, wants) in enumerate(NEIGHBOURS, start=100):
         business = Business(
             id=seeded_id(handle),
             name=name,
@@ -623,6 +628,7 @@ def add_neighbours(db: Session, password_hash: str) -> None:
             lon=lon,
             kind="business",
             email=f"{handle}@greenloop.example",
+            phone=drama_phone(n),
             address=ADDRESSES[handle],
             password_hash=password_hash,
             rules=Rules(auto_approve_sales=True, auto_approve_free=True),
@@ -643,7 +649,7 @@ def seed(db: Session) -> bool:
         return False
     password_hash = auth.hash_password(PASSWORD)
     people = {}
-    for handle, name, area, (lat, lon), kind, rules, wants, face in BUSINESSES:
+    for n, (handle, name, area, (lat, lon), kind, rules, wants, face) in enumerate(BUSINESSES):
         business = Business(
             id=seeded_id(handle),
             name=name,
@@ -652,6 +658,7 @@ def seed(db: Session) -> bool:
             lon=lon,
             kind=kind,
             email=f"{handle}@greenloop.example",
+            phone=drama_phone(n),
             password_hash=password_hash,
             rules=Rules(**(standing(handle) | rules)),
             person_name=PEOPLE.get(handle, ""),
