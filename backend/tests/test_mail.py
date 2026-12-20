@@ -76,6 +76,23 @@ def test_with_no_smtp_host_a_message_waits_in_the_outbox_as_not_sent_with_the_re
     )
 
 
+@pytest.mark.parametrize(
+    "email",
+    [
+        "ciaran@greenloop.example",
+        "deleted-1@deleted.invalid",
+        "x@shop.test",
+        "x@localhost",
+        "x@example.com",
+        "x@mail.example.org",
+    ],
+)
+def test_an_example_address_waits_in_the_outbox_and_never_reaches_the_server(db, smtp, email):
+    kept = write(db, email)
+    assert (kept.status, kept.reason) == ("Not sent", "Example addresses are never sent.")
+    assert smtp.made == []
+
+
 def test_a_message_goes_over_starttls_after_signing_in_with_plain_text_and_html(db, smtp):
     kept = write(db)
     db.refresh(kept)

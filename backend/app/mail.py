@@ -14,17 +14,30 @@ from app.models import Bag, BagOrder, Mail
 
 pool = ThreadPoolExecutor(max_workers=1)
 NO_HOST = "SMTP_HOST is not set."
+EXAMPLE = "Example addresses are never sent."
+# Source: https://www.rfc-editor.org/rfc/rfc2606
+EXAMPLE_NAMES = ("example", "invalid", "localhost", "test")
+EXAMPLE_DOMAINS = ("example.com", "example.net", "example.org")
 # Source: https://www.rfc-editor.org/rfc/rfc8314#section-3.3
 IMPLICIT_TLS_PORT = 465
 TIMEOUT = 10
 
 
+def example(email: str) -> bool:
+    domain = email.rpartition("@")[2].strip().rstrip(".").lower()
+    return domain.rpartition(".")[2] in EXAMPLE_NAMES or any(
+        domain == name or domain.endswith(f".{name}") for name in EXAMPLE_DOMAINS
+    )
+
+
 def later(db: Session, email: str, subject: str, text: str, page: str) -> Mail:
     mail = Mail(id=new_id(), email=email, subject=subject, text=text, html=page)
-    if settings.smtp_host:
-        db.info.setdefault("mail", []).append(mail.id)
-    else:
+    if not settings.smtp_host:
         mail.status, mail.reason = "Not sent", NO_HOST
+    elif example(email):
+        mail.status, mail.reason = "Not sent", EXAMPLE
+    else:
+        db.info.setdefault("mail", []).append(mail.id)
     db.add(mail)
     return mail
 
