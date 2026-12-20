@@ -42,6 +42,7 @@ def stripe_mode(monkeypatch):
     monkeypatch.setattr(
         stripe.AccountLink, "create", record("link", NS(url="https://connect.stripe.test/onboard"))
     )
+    monkeypatch.setattr(stripe.Account, "retrieve", record("status", {"charges_enabled": False}))
     monkeypatch.setattr(stripe.Customer, "create", record("customer", NS(id="cus_123")))
     monkeypatch.setattr(stripe.checkout.Session, "retrieve", record("retrieve", setup_session()))
     monkeypatch.setattr(stripe.PaymentMethod, "detach", record("detach"))
@@ -170,6 +171,21 @@ def test_stripe_payouts_create_an_express_account_and_link(client, db, signup, s
     assert (method, path) == ("post", "/v2/core/accounts")
     assert stripe_mode["link"]["account"] == "acct_123"
     assert db.get(Business, aine.id).stripe_account_id == "acct_123"
+
+
+def test_set_up_again_after_onboarding_asks_stripe_and_marks_payouts_ready(
+    client, db, signup, stripe_mode, monkeypatch
+):
+    aine = signup()
+    client.post("/api/payouts/start", headers=aine.h)
+    again = client.post("/api/payouts/start", headers=aine.h).json()
+    assert again == {"url": "https://connect.stripe.test/onboard"}
+    assert stripe_mode["status"] == ("acct_123",)
+    done = {"charges_enabled": True, "payouts_enabled": True}
+    monkeypatch.setattr(stripe.Account, "retrieve", lambda *_: done)
+    finished = client.post("/api/payouts/start", headers=aine.h).json()
+    assert finished == {"url": "/settings?payouts=ready"}
+    assert client.get("/api/me", headers=aine.h).json()["payouts_ready"] is True
 
 
 def test_a_new_stripe_account_can_take_transfers_and_gets_the_express_dashboard(

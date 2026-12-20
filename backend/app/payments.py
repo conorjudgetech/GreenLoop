@@ -128,10 +128,20 @@ def new_account(business: Business, stripe) -> str:
     return made.data["id"]
 
 
+# Source: https://docs.stripe.com/connect/accounts-v2/migrate-integration#use-v2-accounts-in-v1-endpoints
+def onboarded(db: Session, business: Business, stripe) -> bool:
+    account = stripe.Account.retrieve(business.stripe_account_id)
+    business.payouts_ready = bool(account.get("charges_enabled") and account.get("payouts_enabled"))
+    db.commit()
+    return business.payouts_ready
+
+
 def payouts_link(db: Session, business: Business, stripe) -> str:
     if not business.stripe_account_id:
         business.stripe_account_id = new_account(business, stripe)
         db.commit()
+    elif onboarded(db, business, stripe):
+        return "/settings?payouts=ready"
     # Source: https://docs.stripe.com/connect/accounts-v2/migrate-integration#use-v2-accounts-in-v1-endpoints
     link = stripe.AccountLink.create(
         account=business.stripe_account_id,
