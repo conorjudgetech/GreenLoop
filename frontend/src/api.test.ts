@@ -58,6 +58,7 @@ describe('an amount', () => {
     expect(amount(1, { unit: 'bags', title: 'Croissant bag' })).toBe('1 croissant bag')
     expect(amount(4, { unit: 'bags', title: 'Croissant bag' })).toBe('4 croissant bags')
     expect(amount(3, { unit: 'bags', title: 'Sawdust' })).toBe('3 bags of sawdust')
+    expect(amount(1, { unit: 'bags', title: 'Sawdust' })).toBe('1 bag of sawdust')
   })
   it('leaves the number off one of a thing named in the plural', () => {
     expect(amount(1, { unit: 'pieces', title: 'Broken pallets', quantity: 1 })).toBe('broken pallets')

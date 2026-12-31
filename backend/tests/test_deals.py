@@ -38,6 +38,7 @@ def test_an_amount_reads_as_a_person_would_say_it():
     assert said(1, "pieces", "Oak table") == "1 oak table"
     assert said(2, "kg", "Spent coffee grounds") == "2 kg spent coffee grounds"
     assert said(3, "bags", "Sawdust") == "3 bags of sawdust"
+    assert said(1, "bags", "Sawdust") == "1 bag of sawdust"
     assert said(1, "lot", "Glass jars") == "glass jars (one lot)"
     assert said(3, "pieces", "A4 paper pads") == "3 A4 paper pads"
     assert said(2, "boxes", "USB cables") == "2 boxes of USB cables"

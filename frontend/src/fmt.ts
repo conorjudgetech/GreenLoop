@@ -18,7 +18,9 @@ export function ago(iso: string) {
 export const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 export const initial = (name: string) => name.trim().charAt(0).toUpperCase()
 
-export const count = (quantity: number, unit: string) => (unit === 'pieces' ? String(quantity) : `${quantity} ${unit}`)
+export const ONE: Record<string, string> = { kg: 'kg', litres: 'litre', boxes: 'box', bags: 'bag', trays: 'tray', crates: 'crate' }
+export const units = (quantity: number, unit: string) => (quantity === 1 && ONE[unit]) || unit
+export const count = (quantity: number, unit: string) => (unit === 'pieces' ? String(quantity) : `${quantity} ${units(quantity, unit)}`)
 export const until = (from: string, to: string) =>
   `${day(from) === 'Today' ? 'Today' : new Date(from).toLocaleDateString('en-IE', { weekday: 'long', timeZone: DUBLIN })} until ${hm(to)}`
 export function when(iso: string) {

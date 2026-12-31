@@ -64,15 +64,19 @@ def lowered(text: str) -> str:
     return text[:1].lower() + text[1:] if text[1:2].islower() else text
 
 
+ONE = {"litres": "litre", "boxes": "box", "bags": "bag", "trays": "tray", "crates": "crate"}
+
+
 def measured(quantity: int, listing: Listing) -> str:
     title = lowered(listing.title)
+    unit = ONE.get(listing.unit, listing.unit) if quantity == 1 else listing.unit
     if listing.unit == "pieces":
         plural = title.endswith("s") and not title.endswith("ss")
         whole = plural and quantity == 1 and listing.quantity == 1
         return title if whole else f"{quantity} {title}"
     if listing.unit in ("kg", "litres"):
-        return f"{quantity} {listing.unit} {title}"
-    return f"{quantity} {listing.unit} of {title}"
+        return f"{quantity} {unit} {title}"
+    return f"{quantity} {unit} of {title}"
 
 
 def counted(quantity: int, listing: Listing) -> str:

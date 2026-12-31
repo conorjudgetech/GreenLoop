@@ -1,4 +1,4 @@
-import { euro } from './fmt'
+import { ONE, euro, units } from './fmt'
 
 export type Kind = 'business' | 'charity' | 'individual'
 export interface Business { id: string; email: string; name: string; kind: Kind; area: string; address?: string | null; collect_days?: string; collect_at?: string; closes_at?: string | null; phone: string | null; payouts_ready: boolean; card_brand: string | null; card_last4: string | null; face_url?: string | null; person_name?: string; sells_food?: boolean; operator?: boolean }
@@ -260,14 +260,14 @@ export const api = {
 }
 
 const MEASURES = ['kg', 'litres']
-const ONE: Record<string, string> = { kg: 'kg', litres: 'litre', boxes: 'box', bags: 'bag', trays: 'tray', crates: 'crate' }
 export const perUnit = (unit: string) => (ONE[unit] ? `a ${ONE[unit]}` : 'each')
 export const amount = (quantity: number, { unit, title, quantity: whole }: { unit: string; title: string; quantity?: number }) => {
   const name = /^.[a-z]/.test(title) ? title.charAt(0).toLowerCase() + title.slice(1) : title
   if (unit === 'lot') return `${name} (one lot)`
   if (unit === 'bags' && /\bbag$/i.test(name)) return `${quantity} ${name}${quantity === 1 ? '' : 's'}`
   if (unit === 'pieces') return quantity === 1 && whole === 1 && /[^s]s$/.test(name) ? name : `${quantity} ${name}`
-  return MEASURES.includes(unit) ? `${quantity} ${unit} ${name}` : `${quantity} ${unit} of ${name}`
+  const counted = `${quantity} ${units(quantity, unit)}`
+  return MEASURES.includes(unit) ? `${counted} ${name}` : `${counted} of ${name}`
 }
 export function originLine(origin?: Origin) {
   if (!origin) return ''
@@ -280,6 +280,6 @@ export function originLine(origin?: Origin) {
 }
 export const shortName = (name: string) => name.split(/['’]s /)[0].replace(/['’]s$/, '')
 export const count = (l: { quantity: number; unit: string }) =>
-  l.unit === 'lot' ? 'One lot' : l.unit === 'pieces' ? String(l.quantity) : `${l.quantity} ${l.unit}`
+  l.unit === 'lot' ? 'One lot' : l.unit === 'pieces' ? String(l.quantity) : `${l.quantity} ${units(l.quantity, l.unit)}`
 export const unitPrice = (l: { price_cents: number; quantity: number; unit: string }) =>
   l.price_cents === 0 ? 'Free' : `${euro(l.price_cents)} ${l.unit === 'lot' ? 'the lot' : l.quantity > 1 ? perUnit(l.unit) : ''}`.trim()
