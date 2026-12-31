@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import DEFAULT_JWT_SECRET, Settings, settings
+from app.db import make_engine
 
 
 def test_health_reports_simulated_modes_by_default(client):
@@ -101,3 +102,9 @@ def test_the_app_serves_the_web_app_beside_the_api_when_it_is_told_where_it_is(
     site = TestClient(runpy.run_module("app.main")["app"])
     assert "root" in site.get("/home").text
     assert site.get("/api/health").json()["status"] == "ok"
+
+
+@pytest.mark.parametrize("scheme", ["postgres", "postgresql"])
+def test_a_postgresql_address_is_opened_with_psycopg(scheme):
+    engine = make_engine(f"{scheme}://greenloop@db.example:5432/greenloop")
+    assert engine.url.drivername == "postgresql+psycopg" and engine.url.host == "db.example"
