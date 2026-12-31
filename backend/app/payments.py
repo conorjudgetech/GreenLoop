@@ -328,12 +328,16 @@ def finish_card(
     return card_out(business)
 
 
-@router.delete("/card")
-def remove_card(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+def forget_card(business: Business) -> None:
     if live() and business.card_payment_method_id:
         # Source: https://docs.stripe.com/api/payment_methods/detach
         stripe_api().PaymentMethod.detach(business.card_payment_method_id)
     for key in SIMULATED_CARD:
         setattr(business, key, None)
+
+
+@router.delete("/card")
+def remove_card(business: Business = Depends(current_business), db: Session = Depends(get_db)):
+    forget_card(business)
     db.commit()
     return card_out(business)

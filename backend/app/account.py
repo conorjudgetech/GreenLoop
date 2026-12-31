@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app import auth, places, steps
+from app import auth, payments, places, steps
 from app.admin import is_operator
 from app.auth import current_business
 from app.db import ApiError, as_dict, get_db, require, utcnow
@@ -253,6 +253,10 @@ def delete_me(business: Business = Depends(current_business), db: Session = Depe
     business.email = f"deleted-{business.id}@deleted.invalid"
     business.password_hash = "!"
     business.phone = None
+    business.address = business.lat = business.lon = None
+    payments.forget_card(business)
+    business.stripe_customer_id = business.stripe_account_id = None
+    business.payouts_ready = False
     business.deleted_at = utcnow()
     db.commit()
     return Response(status_code=204)

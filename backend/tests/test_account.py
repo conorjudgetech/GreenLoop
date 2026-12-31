@@ -152,6 +152,22 @@ def test_closing_an_account_removes_the_persons_name_and_photo(client, db, signu
     assert (closed.person_name, closed.face_url) == ("", None)
 
 
+def test_closing_an_account_clears_the_address_the_card_and_the_payouts(client, db, signup):
+    aine = signup()
+    client.post("/api/card/start", headers=aine.h)
+    business = db.get(Business, aine.id)
+    business.address, business.lat, business.lon = "12 Manor Street, Dublin 7", 53.35, -6.28
+    business.stripe_account_id, business.payouts_ready = "acct_123", True
+    db.commit()
+    assert business.card_last4 == "4242"
+    assert client.delete("/api/me", headers=aine.h).status_code == 204
+    db.refresh(business)
+    cleared = ("address", "lat", "lon", "stripe_customer_id", "stripe_account_id")
+    cleared += ("card_payment_method_id", "card_brand", "card_last4")
+    assert {getattr(business, key) for key in cleared} == {None}
+    assert business.payouts_ready is False
+
+
 def test_export_never_includes_the_pass_code(client, agreed):
     aine, candles, deal_id = agreed
     client.post(f"/api/deals/{deal_id}/approve", headers=aine.h)
