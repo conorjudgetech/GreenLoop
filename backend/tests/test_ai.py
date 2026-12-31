@@ -449,6 +449,15 @@ def test_the_careless_line_is_only_for_the_seller_first_reply(monkeypatch, live_
     assert not any(ai.CARELESS in prompt for prompt in prompts)
 
 
+def test_an_answer_is_kept_when_its_record_cannot_be(monkeypatch, live_mode):
+    def no_database():
+        raise OSError("the database is away")
+
+    fake_providers(monkeypatch, '{"text": "hello"}')
+    monkeypatch.setattr(ai, "SessionLocal", no_database)
+    assert ai.ask("p", Reply) == (Reply(text="hello"), "model-0")
+
+
 def test_a_number_with_nothing_after_it_is_not_an_item():
     assert ai.parse_item("12") is None
 
