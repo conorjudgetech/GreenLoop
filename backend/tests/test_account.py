@@ -1,8 +1,13 @@
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace as NS
+
 import jwt
 import pytest
 
-from app.auth import check_password, hash_password
+from app import auth
+from app.auth import check_password, hash_password, make_token
 from app.config import Settings, settings
+from app.db import utcnow
 from app.models import Business
 from tests.conftest import JPEG, PASSWORD
 
@@ -236,3 +241,26 @@ def test_a_password_is_hashed_with_a_cost_of_12(monkeypatch):
     monkeypatch.setattr(settings, "bcrypt_rounds", Settings({}).bcrypt_rounds)
     hashed = hash_password(PASSWORD)
     assert hashed.startswith("$2b$12$") and check_password(PASSWORD, hashed)
+
+
+def test_a_session_lasts_seven_days(signup):
+    token = signup().h["Authorization"].removeprefix("Bearer ")
+    claims = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+    left = datetime.fromtimestamp(claims["exp"], UTC) - utcnow()
+    assert timedelta(days=7) - timedelta(minutes=1) < left <= timedelta(days=7)
+
+
+def test_a_session_that_has_ended_is_refused(client, signup):
+    ended = make_token(signup().id, lifetime=timedelta(seconds=-1))
+    r = client.get("/api/me", headers={"Authorization": f"Bearer {ended}"})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "not_signed_in"
+
+
+@pytest.mark.parametrize("minutes, status", [(14, 429), (16, 200)])
+def test_a_locked_email_opens_again_after_15_minutes(client, signup, monkeypatch, minutes, status):
+    aine = signup()
+    for _ in range(5):
+        login(client, aine.email, "wrong-password")
+    later = auth.time.monotonic() + minutes * 60
+    monkeypatch.setattr(auth, "time", NS(monotonic=lambda: later))
+    assert login(client, aine.email).status_code == status
