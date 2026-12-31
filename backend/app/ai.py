@@ -652,6 +652,21 @@ def stated_price(text: str, quantity: int) -> int | None:
     return None
 
 
+NUMBER = re.compile(rf"\d+(?:[.,]\d{{1,2}})?|\b(?:{'|'.join(NUMBER_WORDS.keys() - {'a', 'an'})})\b")
+WEIGHT = re.compile(rf"({NUMBER.pattern})\s*(?:kgs?|kilos?|kilograms?)\b")
+SINGLE = ("piece", "pieces", "item", "items", "unit", "units")
+
+
+def stated_weight(text: str, unit: str) -> int | None:
+    lowered = text.lower()
+    weighed = WEIGHT.search(lowered)
+    if not weighed or unit.lower() in SINGLE or len(NUMBER.findall(lowered)) > 1:
+        return None
+    number = weighed.group(1)
+    kilos = NUMBER_WORDS.get(number) or round(float(number.replace(",", ".")))
+    return kilos if 1 <= kilos <= 100_000 else None
+
+
 def simulated_want(text: str) -> Wanted:
     lowered = text.lower()
     priced = PRICE_PATTERN.search(lowered)

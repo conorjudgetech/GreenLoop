@@ -61,6 +61,24 @@ def test_a_number_in_words_is_kept_and_no_number_takes_the_last_one(client, sign
 
 
 @pytest.mark.parametrize(
+    "text, unit, kept",
+    [
+        ("The spent compost is bagged, about forty kilos. Offer it for free", "bags", (40, "kg")),
+        ("The spent compost is bagged, about 40 kg. Offer it for free", "bags", (40, "kg")),
+        ("Two bags of spent compost, 40 kg", "bags", (1, "bags")),
+        ("An espresso machine, 40 kg", "pieces", (1, "pieces")),
+    ],
+)
+def test_a_weight_in_the_owners_words_is_the_quantity(
+    client, signup, monkeypatch, text, unit, kept
+):
+    item = ai.Item(title="Surplus", category="other", quantity=1, unit=unit, weight_kg=40)
+    monkeypatch.setattr(ai, "draft", lambda text, image: ([item], "gpt-4.1-mini"))
+    [draft] = client.post("/api/say", json={"text": text}, headers=signup().h).json()["drafts"]
+    assert (draft["quantity"], draft["unit"], draft["weight_kg"]) == (*kept, 40)
+
+
+@pytest.mark.parametrize(
     "text", ["8 chairs, free", "8 chairs for free", "8 chairs, free to collect"]
 )
 def test_the_word_free_makes_the_listing_free_and_is_not_an_item(client, signup, text):

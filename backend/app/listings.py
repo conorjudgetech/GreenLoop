@@ -106,6 +106,9 @@ def make_drafts(
 ) -> list[Listing]:
     drafts = []
     for item in items:
+        kilos = ai.stated_weight(said, item.unit) if len(items) == 1 else None
+        if kilos:
+            item = item.model_copy(update={"quantity": kilos, "unit": "kg", "weight_kg": kilos})
         stated = ai.stated_price(said, item.quantity) if len(items) == 1 else None
         if stated is not None:
             low, high, why = stated, stated, "The price you gave."
