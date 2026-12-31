@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace as NS
 
@@ -446,3 +447,35 @@ def test_the_careless_line_is_only_for_the_seller_first_reply(monkeypatch, live_
     ai.agent_move(seller_talk(history_length=3))
     ai.agent_move({**seller_talk(), "side": "buyer"})
     assert not any(ai.CARELESS in prompt for prompt in prompts)
+
+
+def test_a_number_with_nothing_after_it_is_not_an_item():
+    assert ai.parse_item("12") is None
+
+
+@pytest.mark.parametrize("kind", ["listing", "request", "question", "other"])
+def test_a_live_model_says_what_kind_of_sentence_it_is(monkeypatch, live_mode, kind):
+    fake_providers(monkeypatch, json.dumps({"kind": kind}))
+    assert ai.said("Six chairs") == kind
+
+
+def test_the_words_decide_the_kind_when_no_model_answers(monkeypatch, live_mode):
+    fake_providers(monkeypatch, "nonsense")
+    assert ai.said("Need six chairs") == "request"
+    assert ai.said("Six chairs") == "listing"
+
+
+def test_a_live_model_reads_a_request_and_code_reads_it_when_none_answers(monkeypatch, live_mode):
+    chairs = {"text": "Café chairs", "category": "furniture_equipment", "quantity": 6}
+    fake_providers(monkeypatch, json.dumps({**chairs, "max_price_cents": 2000}))
+    wanted, model = ai.want_from("Six chairs for the café, €20 each at most")
+    assert (wanted.text, wanted.quantity, wanted.max_price_cents) == ("Café chairs", 6, 2000)
+    assert model == "model-0"
+    fake_providers(monkeypatch, "nonsense")
+    wanted, model = ai.want_from("Need 8 serving boards, up to €9 each")
+    assert (wanted.text, wanted.quantity, wanted.max_price_cents) == ("Serving boards", 8, 900)
+    assert model == ai.SIMULATED
+
+
+def test_a_request_too_short_to_tidy_keeps_the_owners_own_words():
+    assert ai.simulated_want("ox.").text == "ox."
