@@ -620,6 +620,17 @@ describe('Settings', () => {
     await userEvent.click(business.getByRole('button', { name: 'Save' }))
     expect(m.updateMe).toHaveBeenCalledWith({ collect_days: '1,3', collect_at: '10:30' })
   })
+  it('sets the time the business closes and clears it again', async () => {
+    const told = { ...auth.me, email: 'aine@example.ie', kind: 'business' as const, phone: null, payouts_ready: false }
+    m.updateMe.mockResolvedValue({ ...told, closes_at: '17:30' })
+    open()
+    const closes = screen.getByLabelText('Closes at')
+    expect(closes).toHaveValue('Not set')
+    await userEvent.selectOptions(closes, '17:30')
+    expect(m.updateMe).toHaveBeenLastCalledWith({ closes_at: '17:30' })
+    await userEvent.selectOptions(closes, 'Not set')
+    expect(m.updateMe).toHaveBeenLastCalledWith({ closes_at: null })
+  })
   it('offers to add a card when there is none', async () => {
     m.startCard.mockResolvedValue({ url: '/settings?card=added' })
     open()

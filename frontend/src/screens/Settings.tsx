@@ -9,7 +9,7 @@ import { shrink } from '../photo'
 import { Panes } from '../ui/Shell'
 import { AddressFinder } from '../ui/Address'
 import { Working } from '../ui/Ring'
-import { ActionRow, BackBtn, Btn, Confirm, Face, Group, Problem, Row, RowInput, Section, Toggle } from '../ui/kit'
+import { ActionRow, BackBtn, Btn, Confirm, Face, Group, Problem, Row, RowInput, RowSelect, Section, Toggle } from '../ui/kit'
 import { NotificationRows } from '../notify'
 import { PasskeyRow } from '../passkey'
 import { AgentRules, BinRules, useRules } from './Rules'
@@ -18,7 +18,9 @@ const Act = ({ children, onClick, busy }: { children: ReactNode; onClick: () => 
 )
 const Value = ({ children }: { children: ReactNode }) => <span className="ml-auto text-right text-mute">{children}</span>
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-const TIMES = Array.from({ length: 25 }, (_, i) => `${String(7 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`)
+const halfHours = (from: number, count: number) => Array.from({ length: count }, (_, i) => `${String(from + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`)
+const TIMES = halfHours(7, 25)
+const CLOSING = ['Not set', ...halfHours(12, 24)]
 
 export function collectionText(days = '3', at = '16:00') {
   const picked = days.split(',').filter(Boolean).map(Number).sort()
@@ -250,6 +252,9 @@ export function SettingsScreen() {
           </Row>
         )}
         {timing && me && <Collection days={me.collect_days ?? '3'} at={me.collect_at ?? '16:00'} onSave={(collect_days, collect_at) => { save.mutate({ collect_days, collect_at }); setTiming(false) }} />}
+        {me?.kind === 'business' && (
+          <RowSelect label="Closes at" value={me.closes_at ?? CLOSING[0]} options={[...new Set([...CLOSING, me.closes_at ?? CLOSING[0]])]} onChange={(at) => save.mutate({ closes_at: at === CLOSING[0] ? null : at })} />
+        )}
         <RowInput label="Phone" type="tel" placeholder="None" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} onBlur={() => saveIf(f)} />
         {save.isSuccess && <Row><span role="status" className="text-brand">Saved</span></Row>}
       </Section>

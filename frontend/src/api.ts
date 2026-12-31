@@ -1,7 +1,7 @@
 import { euro } from './fmt'
 
 export type Kind = 'business' | 'charity' | 'individual'
-export interface Business { id: string; email: string; name: string; kind: Kind; area: string; address?: string | null; collect_days?: string; collect_at?: string; phone: string | null; payouts_ready: boolean; card_brand: string | null; card_last4: string | null; face_url?: string | null; person_name?: string; sells_food?: boolean; operator?: boolean }
+export interface Business { id: string; email: string; name: string; kind: Kind; area: string; address?: string | null; collect_days?: string; collect_at?: string; closes_at?: string | null; phone: string | null; payouts_ready: boolean; card_brand: string | null; card_last4: string | null; face_url?: string | null; person_name?: string; sells_food?: boolean; operator?: boolean }
 export interface Daily { day: string; count: number }
 export interface ModelRow { call: string; model: string; calls: number; failed: number; input_tokens: number; output_tokens: number; ms: number; usd: number }
 export interface AdminPage {
@@ -168,7 +168,7 @@ export const api = {
   providers: () => get<string[]>('/auth/providers'),
   identity: (signed: string) => get<Identity>(`/auth/identity${qs({ with: signed })}`),
   me: () => get<Business>('/me'),
-  updateMe: (b: Partial<Pick<Business, 'name' | 'address' | 'collect_days' | 'collect_at' | 'phone' | 'person_name' | 'sells_food'>>) => send<Business>('PATCH', '/me', b),
+  updateMe: (b: Partial<Pick<Business, 'name' | 'address' | 'collect_days' | 'collect_at' | 'closes_at' | 'phone' | 'person_name' | 'sells_food'>>) => send<Business>('PATCH', '/me', b),
   places: (q: string) => get<Found[]>(`/places${qs({ q })}`),
   pushKey: () => get<{ key: string }>('/push/key'),
   pushOn: (subscription: PushSubscriptionJSON) => send<{ status: string }>('POST', '/push/subscriptions', subscription),
