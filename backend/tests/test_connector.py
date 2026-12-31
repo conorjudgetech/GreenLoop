@@ -1,4 +1,5 @@
 import hashlib
+import logging
 
 import anyio
 import httpx2
@@ -9,7 +10,7 @@ from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import select
 
 from app.config import settings
-from app.connector import deal_line
+from app.connector import HideKeys, deal_line
 from app.main import app
 from app.models import Business, Connection, Deal, Listing, Want
 
@@ -354,3 +355,13 @@ def test_today_tells_the_seller_what_to_hand_over(client, grower, garden, db):
         client.post(f"/api/deals/{deal.id}/approve", headers=party.h)
     said = tool(client, path, "today").splitlines()
     assert said[2].startswith("Hand over 40 kg spent mushroom compost to Phibsborough Garden, ")
+
+
+@pytest.mark.parametrize(
+    "path, logged", [("/api/mcp/the-key", "/api/mcp/hidden"), ("/api/today", "/api/today")]
+)
+def test_the_access_log_never_shows_a_connector_key(path, logged):
+    args = ("1.2.3.4:5", "POST", path, "1.1", 200)
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "%s %s %s %s %s", args, None)
+    assert HideKeys().filter(record) is True
+    assert record.getMessage() == f"1.2.3.4:5 POST {logged} 1.1 200"
