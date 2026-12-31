@@ -223,6 +223,10 @@ def negotiate(talk: Talk) -> tuple[str, list[tuple], ai.Move | None]:
     return "walked_away", events, None
 
 
+def left_of_budget(db: Session, buyer: Business) -> int:
+    return max(buyer.rules.monthly_budget_cents - spent_this_month(db, buyer.id), 0)
+
+
 def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
     buyer = match.business
     talk = Talk(
@@ -230,7 +234,7 @@ def run_talk(db: Session, listing: Listing, match: Match) -> Deal:
         want=match.want,
         distance_km=match.distance_km,
         available=available(db, listing),
-        budget_left=buyer.rules.monthly_budget_cents - spent_this_month(db, buyer.id),
+        budget_left=left_of_budget(db, buyer),
     )
     outcome, events, terms = negotiate(talk)
     quantity = terms.quantity if terms else talk.available
@@ -295,7 +299,7 @@ def could_agree(db: Session, listing: Listing, match: Match) -> bool:
     buyer = match.business
     talk = Talk(listing, match.want, match.distance_km, 1, 0)
     floor_each = talk.floor(1)
-    budget_left = buyer.rules.monthly_budget_cents - spent_this_month(db, buyer.id)
+    budget_left = left_of_budget(db, buyer)
     return match.want.max_price_cents >= floor_each and budget_left >= floor_each
 
 

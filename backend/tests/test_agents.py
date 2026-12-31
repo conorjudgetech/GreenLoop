@@ -347,6 +347,19 @@ def test_a_free_deal_with_both_rules_on_is_ready_with_nobody_asked(client, signu
     assert client.get(f"/api/deals/{deal['id']}/pass", headers=grower.h).json()["code"]
 
 
+def test_buying_by_hand_does_not_stop_an_agent_with_no_budget_from_agreeing_a_free_item(
+    client, signup, want, listing
+):
+    aine, workshop = signup(), signup("Ringsend Upholstery", "Ringsend")
+    grower = signup("Drumcondra Mushroom Co", "Drumcondra")
+    want(grower, *GROUNDS)
+    sacks = listing(workshop, "10 hessian coffee sacks")["listing"]["id"]
+    bought = client.post(f"/api/listings/{sacks}/reserve", json={}, headers=grower.h).json()
+    assert bought["price_cents"] > 0
+    [deal] = listing(aine, "2 kg coffee grounds")["deals"]
+    assert (deal["status"], deal["price_cents"]) == ("agreed", 0)
+
+
 def test_the_rule_for_free_items_never_approves_a_price(client, signup, want, listing):
     aine = signup(auto_approve_free=True)
     candles = signup(
