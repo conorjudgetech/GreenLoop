@@ -10,7 +10,7 @@ export default defineConfig(remote ? {
   reporter: 'list',
   use: { baseURL: remote, viewport },
 } : {
-  projects: [{ name: 'e2e', testDir: 'e2e' }, { name: 'checks', testDir: 'checks' }],
+  projects: [{ name: 'e2e', testDir: 'e2e' }, { name: 'checks', testDir: 'checks', testIgnore: 'https.spec.ts' }],
   timeout: 60_000,
   use: { baseURL: 'http://localhost:5301', viewport },
   // Source: https://playwright.dev/docs/test-webserver#multiple-web-servers
