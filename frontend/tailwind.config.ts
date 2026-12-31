@@ -6,7 +6,7 @@ export default {
     extend: {
       colors: {
         canvas: '#F6F4F0',
-        mute: '#6B726E',
+        mute: '#6A716D',
         tint: '#E8EFEA',
         chip: '#EFECE6',
         sand: '#E9E5DD',
@@ -15,7 +15,7 @@ export default {
         brand: { DEFAULT: '#1F4D3A', dark: '#163829' },
         line: '#E5E1DA',
         soft: '#4A514D',
-        amber: { deep: '#B26A00' },
+        amber: { deep: '#A96500' },
       },
       fontFamily: {
         display: ['"Bricolage Grotesque Variable"', '"Bricolage Grotesque"', '"Helvetica Neue"', 'Arial', 'sans-serif'],
