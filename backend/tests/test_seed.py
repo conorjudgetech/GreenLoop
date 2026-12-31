@@ -1,4 +1,5 @@
 import re
+import runpy
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -15,13 +16,14 @@ from app.models import (
     Business,
     Connection,
     Deal,
+    DealEvent,
     Identity,
     Listing,
     Passkey,
     Want,
     km_between,
 )
-from app.seed import NEIGHBOURS, PASSWORD, add_bag, main, seed
+from app.seed import NEIGHBOURS, PASSWORD, add_bag, main, past_deal, seed
 from tests.conftest import JPEG
 
 
@@ -648,3 +650,26 @@ def test_seeded_people_greet_by_name_and_cafes_sell_food(client, people):
     assert (me["person_name"], me["sells_food"]) == ("Áine", True)
     rules = client.get("/api/rules", headers=people["aine"]).json()
     assert rules["auto_approve_sales"] is False
+
+
+def test_a_past_deal_with_a_price_records_its_hold(client, db, people):
+    aine, buyer = (
+        db.scalar(select(Business).where(Business.email == f"{who}@greenloop.example"))
+        for who in ("aine", "grower")
+    )
+    item = db.scalar(select(Listing).where(Listing.seller_id == aine.id))
+    deal = past_deal(db, item, buyer, 1200, 2, "completed")
+    db.commit()
+    said = select(DealEvent.text).where(DealEvent.deal_id == deal.id)
+    assert "€12.00 held on the buyer's card." in db.scalars(said).all()
+    assert deal.payment_ref == "sim_seed"
+
+
+def test_the_seed_runs_from_the_command_line(db, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["app.seed"])
+    runpy.run_module("app.seed", run_name="__main__")
+    runpy.run_module("app.seed", run_name="__main__")
+    assert capsys.readouterr().out.splitlines() == [
+        "Seeded the demo businesses.",
+        "Already seeded; nothing changed.",
+    ]
