@@ -495,3 +495,18 @@ def test_an_uncollected_hold_on_a_saved_card_is_released(client, db, agreed, str
     assert client.get(f"/api/deals/{deal_id}", headers=aine.h).json()["status"] == "cancelled"
     assert stripe_mode["cancel"] == ("pi_card",)
     assert client.get(f"/api/deals/{deal_id}", headers=candles.h).json()["status"] == "cancelled"
+
+
+def test_a_checkout_hold_goes_to_a_seller_with_payouts(client, db, agreed, stripe_mode):
+    aine, candles, deal_id = agreed
+    seller = db.get(Business, aine.id)
+    seller.stripe_account_id, seller.payouts_ready = "acct_123", True
+    db.commit()
+    approve_both(client, aine, candles, deal_id)
+    sent = stripe_mode["checkout"]["payment_intent_data"]
+    assert sent["transfer_data"] == {"destination": "acct_123"}
+
+
+def test_a_deal_with_nothing_held_captures_nothing(stripe_mode):
+    assert payments.capture(None) is False
+    assert "capture" not in stripe_mode

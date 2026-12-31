@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app import bags
 from app.config import settings
 from app.db import utcnow
-from app.models import Bag, BagOrder, Mail
+from app.models import Bag, BagOrder, Business, Mail
 from tests.conftest import JPEG, at_once
 from tests.test_payments import SECRET, signed_post
 
@@ -510,3 +510,29 @@ def test_an_order_waiting_for_checkout_is_emailed_once_it_is_paid(client, db, ba
     signed_post(client, event)
     signed_post(client, event)
     assert [kept.email for kept in db.scalars(select(Mail))] == ["ciara@example.ie"]
+
+
+def test_a_bag_is_paid_to_a_seller_who_has_set_up_payouts(client, db, bag, stripe_mode):
+    aine, made = bag()
+    business = db.get(Business, aine.id)
+    business.stripe_account_id, business.payouts_ready = "acct_123", True
+    db.commit()
+    order(client, made["id"])
+    sent = stripe_mode["checkout"]["payment_intent_data"]
+    assert sent["transfer_data"] == {"destination": "acct_123"}
+
+
+def test_an_order_stripe_cannot_open_a_checkout_for_gives_its_bag_back(
+    client, db, bag, stripe_mode, monkeypatch
+):
+    def down(**kwargs):
+        raise stripe.APIConnectionError("Stripe is away")
+
+    _, made = bag(quantity=1)
+    working = stripe.checkout.Session.create
+    monkeypatch.setattr(stripe.checkout.Session, "create", down)
+    with pytest.raises(stripe.APIConnectionError):
+        order(client, made["id"])
+    assert db.scalar(select(BagOrder.status)) == "cancelled"
+    monkeypatch.setattr(stripe.checkout.Session, "create", working)
+    assert order(client, made["id"]).status_code == 201
