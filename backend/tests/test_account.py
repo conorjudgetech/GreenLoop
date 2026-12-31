@@ -264,3 +264,17 @@ def test_a_locked_email_opens_again_after_15_minutes(client, signup, monkeypatch
     later = auth.time.monotonic() + minutes * 60
     monkeypatch.setattr(auth, "time", NS(monotonic=lambda: later))
     assert login(client, aine.email).status_code == status
+
+
+def test_register_refuses_an_address_that_is_not_an_email(client):
+    body = {"email": "aine", "password": PASSWORD, "name": "Áine's Café", "area": "Stoneybatter"}
+    r = client.post("/api/auth/register", json=body)
+    assert r.status_code == 422 and "add a valid email" in r.json()["error"]["message"]
+
+
+def test_a_value_that_is_refused_is_named(client, signup):
+    aine = signup()
+    rules = client.get("/api/rules", headers=aine.h).json()
+    r = client.put("/api/rules", json={**rules, "floor_percent": 40}, headers=aine.h)
+    assert r.status_code == 422
+    assert r.json()["error"]["message"].startswith("Check floor_percent: ")
