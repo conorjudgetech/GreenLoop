@@ -1,6 +1,7 @@
 import runpy
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import DEFAULT_JWT_SECRET, Settings, settings
 
@@ -89,3 +90,14 @@ def test_the_app_does_not_start_while_a_setting_has_a_problem(monkeypatch):
     monkeypatch.setattr(settings, "payments_mode", "live")
     with pytest.raises(RuntimeError, match="Refusing to start: PAYMENTS_MODE"):
         runpy.run_module("app.main")
+
+
+def test_the_app_serves_the_web_app_beside_the_api_when_it_is_told_where_it_is(
+    monkeypatch, tmp_path
+):
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    (tmp_path / "assets").mkdir()
+    monkeypatch.setattr(settings, "web_dir", str(tmp_path))
+    site = TestClient(runpy.run_module("app.main")["app"])
+    assert "root" in site.get("/home").text
+    assert site.get("/api/health").json()["status"] == "ok"
