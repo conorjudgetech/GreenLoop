@@ -191,3 +191,41 @@ def test_today_says_whether_a_new_account_has_listed_or_asked_yet(client, signup
     assert start == {"show": True, "listed": False, "asked": False}
     listing(aine, "4 chairs")
     assert today(client, aine)["start"]["listed"]
+
+
+def test_a_deal_both_approved_waits_for_payment_while_no_card_is_held(
+    client, agreed, db, monkeypatch
+):
+    aine, _, deal_id = agreed
+    deal = db.get(Deal, deal_id)
+    deal.status = "approved"
+    db.commit()
+    [row] = today(client, aine)["in_progress"]
+    assert (row["step"], row["waiting"]) == (4, "Waiting for payment")
+
+
+def test_a_free_deal_with_no_collection_time_says_it_is_to_agree(client, agreed, db):
+    aine, _, deal_id = agreed
+    deal = db.get(Deal, deal_id)
+    deal.status, deal.price_cents, deal.pickup_at = "approved", 0, None
+    db.commit()
+    [row] = today(client, aine)["in_progress"]
+    assert (row["step"], row["waiting"]) == (4, "Collection to agree")
+
+
+def test_a_listing_with_part_of_it_in_a_deal_is_matched_and_still_live(client, signup, listing):
+    aine, garden = signup(), signup("Phibsborough Garden", "Phibsborough")
+    item = listing(aine, "12 chairs")["listing"]
+    body = {"quantity": 5}
+    r = client.post(f"/api/listings/{item['id']}/reserve", json=body, headers=garden.h)
+    assert r.status_code == 201, r.text
+    [row] = today(client, aine)["listings"]
+    assert (row["step"], row["status"]) == (2, "Matched")
+
+
+def test_an_exchange_handed_over_today_stays_on_the_map_as_done(client, agreed):
+    aine, candles, deal_id = agreed
+    complete(client, aine, candles, deal_id)
+    for party, way in ((aine, "gives"), (candles, "gets")):
+        [link] = client.get("/api/loop", headers=party.h).json()["links"]
+        assert (link["done"], link["open"], link["handovers"]) == ([way], [], 1)
