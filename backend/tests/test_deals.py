@@ -1,9 +1,10 @@
 import time
 from datetime import datetime, timedelta
 
+import pytest
 from sqlalchemy import select
 
-from app import deals
+from app import deals, listings
 from app.ai import DUBLIN
 from app.db import utcnow
 from app.models import Deal, Listing, Want
@@ -386,6 +387,43 @@ def test_two_buyers_at_once_cannot_both_reserve_everything(
         *[lambda b=b: client.post(url, json={}, headers=b.h).status_code for b in buyers]
     )
     assert sorted(codes) == [201, 409]
+
+
+@pytest.fixture
+def slow_count(monkeypatch):
+    count = deals.available
+
+    def slow(db, item):
+        time.sleep(0.3)
+        return count(db, item)
+
+    monkeypatch.setattr(deals, "available", slow)
+    monkeypatch.setattr(listings, "available", slow)
+
+
+def test_a_change_and_a_reservation_at_the_same_moment_never_promise_too_much(
+    client, file_db, signup, listing, slow_count
+):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    url = f"/api/listings/{listing(aine, '10 hessian coffee sacks')['listing']['id']}"
+    reserved, _ = at_once(
+        lambda: client.post(f"{url}/reserve", json={}, headers=upholstery.h),
+        lambda: client.patch(url, json={"quantity": 4}, headers=aine.h),
+    )
+    promised = reserved.json()["quantity"]
+    assert 0 < promised <= client.get(url, headers=aine.h).json()["quantity"]
+
+
+def test_a_withdrawal_and_a_reservation_at_the_same_moment_do_not_both_happen(
+    client, file_db, signup, listing, slow_count
+):
+    aine, upholstery = signup(), signup("Ringsend Upholstery", "Ringsend")
+    url = f"/api/listings/{listing(aine, '10 hessian coffee sacks')['listing']['id']}"
+    answers = at_once(
+        lambda: client.post(f"{url}/reserve", json={}, headers=upholstery.h),
+        lambda: client.post(f"{url}/withdraw", headers=aine.h),
+    )
+    assert sorted(r.is_success for r in answers) == [False, True]
 
 
 def test_both_owners_approving_at_the_same_moment_still_holds_the_money(client, file_db, agreed):

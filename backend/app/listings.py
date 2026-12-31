@@ -244,6 +244,7 @@ def change_listing(
     business: Business = Depends(current_business),
     db: Session = Depends(get_db),
 ):
+    lock_listing(db, listing_id)
     listing = own_listing(db, listing_id, business)
     editable = listing.status in ("draft", "live") and available(db, listing) == listing.quantity
     require(editable, 409, "not_editable", "Only a draft or live listing with no deal can change.")
@@ -282,6 +283,7 @@ def withdraw(
     business: Business = Depends(current_business),
     db: Session = Depends(get_db),
 ):
+    lock_listing(db, listing_id)
     listing = own_listing(db, listing_id, business)
     allowed = listing.status in ("draft", "live") and available(db, listing) == listing.quantity
     require(allowed, 409, "cannot_withdraw", "This listing has a deal. Cancel the deal first.")
