@@ -17,7 +17,7 @@ const SECTIONS: [string, string[], 'list'?][] = [
     'If you sign in with Google or Microsoft, we receive your name, email address and account identifier. We use them to create your account and sign you in.',
   ]],
   ['Sharing', [
-    'We share only the data each service needs with Microsoft Azure (hosting, Ireland), Azure OpenAI and Google Gemini (AI), Stripe (payments), Square (till connection), Gophr (couriers), Brevo (email), Photon by Komoot (address search) and OpenFreeMap (maps). We do not sell personal data or use it for advertising.',
+    'We share only the data each service needs with Microsoft Azure (hosting, Ireland), Azure OpenAI and Google Gemini (AI), Stripe (payments), Square (till connection), Gophr (couriers), Brevo (email), Photon by Komoot (address search) and OpenFreeMap (maps). If you turn on notifications, the maker of your browser (Apple, Google, Microsoft or Mozilla) delivers them and cannot read them. We do not sell personal data or use it for advertising.',
   ]],
   ['Cookies', [
     'Your session is stored in your browser. One short-lived cookie is used during Google or Microsoft sign-in.',

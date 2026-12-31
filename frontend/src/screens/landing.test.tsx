@@ -45,7 +45,7 @@ describe('Landing', () => {
     show('/privacy', '/privacy', <Privacy />)
     expect(screen.getByRole('heading', { name: 'Google and Microsoft sign-in' })).toBeInTheDocument()
     const sharing = screen.getByText(/^We share only the data each service needs/)
-    for (const service of ['Azure OpenAI', 'Gemini', 'Stripe', 'Square', 'Gophr', 'Brevo', 'Photon', 'OpenFreeMap']) {
+    for (const service of ['Azure OpenAI', 'Gemini', 'Stripe', 'Square', 'Gophr', 'Brevo', 'Photon', 'OpenFreeMap', 'Apple', 'Mozilla']) {
       expect(sharing).toHaveTextContent(service)
     }
     expect(screen.getByRole('link', { name: 'greenloop-support@googlegroups.com' })).toHaveAttribute('href', 'mailto:greenloop-support@googlegroups.com')
