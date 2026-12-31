@@ -8,7 +8,7 @@ from app import auth
 from app.auth import check_password, hash_password, make_token
 from app.config import Settings, settings
 from app.db import utcnow
-from app.models import Business
+from app.models import Business, Connection, Passkey
 from tests.conftest import JPEG, PASSWORD
 
 
@@ -278,3 +278,17 @@ def test_a_value_that_is_refused_is_named(client, signup):
     r = client.put("/api/rules", json={**rules, "floor_percent": 40}, headers=aine.h)
     assert r.status_code == 422
     assert r.json()["error"]["message"].startswith("Check floor_percent: ")
+
+
+def test_export_leaves_out_access_tokens_and_the_public_keys_of_passkeys(client, db, signup):
+    aine = signup()
+    db.add(Connection(business_id=aine.id, provider="square", access_token="EAAA-kept-back"))
+    db.add(
+        Passkey(business_id=aine.id, credential_id="cred-1", public_key=b"kept-back", label="iPad")
+    )
+    db.commit()
+    r = client.get("/api/me/export", headers=aine.h)
+    [connection], [passkey] = r.json()["connections"], r.json()["passkeys"]
+    assert connection["provider"] == "square" and "access_token" not in connection
+    assert passkey["label"] == "iPad" and "public_key" not in passkey
+    assert "kept-back" not in r.text
