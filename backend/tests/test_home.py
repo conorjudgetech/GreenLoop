@@ -1,6 +1,7 @@
 import pytest
 
-from app.models import Deal, Want
+from app import home
+from app.models import Deal, Want, km_between
 
 
 def today(client, party):
@@ -229,3 +230,29 @@ def test_an_exchange_handed_over_today_stays_on_the_map_as_done(client, agreed):
     for party, way in ((aine, "gives"), (candles, "gets")):
         [link] = client.get("/api/loop", headers=party.h).json()["links"]
         assert (link["done"], link["open"], link["handovers"]) == ([way], [], 1)
+
+
+def test_a_round_goes_to_the_nearest_stop_each_time_and_back(client):
+    start = (53.35, -6.30)
+    stops = [
+        {"title": t, "lat": 53.35, "lon": -6.30 + east}
+        for t, east in (("far", 0.06), ("near", 0.01), ("middle", 0.03))
+    ]
+    ordered, km = home.round_of(start, stops)
+    assert [stop["title"] for stop in ordered] == ["near", "middle", "far"]
+    assert km == pytest.approx(2 * km_between(start, (53.35, -6.24)), abs=0.1)
+    assert home.round_of(start, []) == ([], 0.0)
+
+
+def test_a_round_adds_up_the_weight_of_its_stops(client, signup, listing):
+    candles = signup("Liberties Candle Co", "The Liberties")
+    for seller, text in (
+        (signup(), "12 keep cups"),
+        (signup("Kiln Lane", "Smithfield"), "10 hessian coffee sacks"),
+    ):
+        item = listing(seller, text, price_cents=0)["listing"]
+        deal = client.post(f"/api/listings/{item['id']}/reserve", json={}, headers=candles.h).json()
+        client.post(f"/api/deals/{deal['id']}/approve", headers=seller.h)
+    [day] = today(client, candles)["collections"]
+    assert sorted(stop["weight_kg"] for stop in day["collect"]) == [2.4, 5]
+    assert day["kg"] == 7.4 and day["km"] > 0
