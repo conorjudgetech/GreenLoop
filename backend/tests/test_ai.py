@@ -436,7 +436,17 @@ def test_only_a_buyer_opening_a_talk_is_told_to_open_low(monkeypatch, live_mode)
     ai.agent_move({**buyer, "fixed_price": True})
     ai.agent_move({**seller_talk(), "side": "buyer"})
     ai.agent_move(seller_talk(history_length=0))
-    assert [ai.OPEN_LOW in prompt for prompt in prompts] == [True, False, False, False]
+    assert ["Open at" in prompt for prompt in prompts] == [True, False, False, False]
+
+
+@pytest.mark.parametrize("limit, opens_at", [(1900, 1600), (1600, 1600), (1200, 1200), (0, 0)])
+def test_a_buyer_opens_a_fifth_below_the_price_or_at_its_owners_limit(
+    monkeypatch, live_mode, limit, opens_at
+):
+    prompts = fake_providers(monkeypatch, '{"action": "walk_away"}')
+    talk = {**seller_talk(history_length=0), "side": "buyer", "list_price_cents": 2000}
+    ai.agent_move({**talk, "max_each_cents": limit})
+    assert f"Open at {opens_at} cents each. " in prompts[0]
 
 
 def test_only_the_buyers_agent_is_told_the_most_its_owner_will_pay(monkeypatch, live_mode):

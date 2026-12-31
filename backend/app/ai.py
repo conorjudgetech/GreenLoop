@@ -15,7 +15,7 @@ from app.config import model_names, settings
 from app.db import SessionLocal, utcnow
 from app.models import CATEGORIES, CONDITIONS, Category, Condition, ModelCall
 
-PROMPT_VERSION = "lean-4"
+PROMPT_VERSION = "lean-5"
 SIMILAR = "Based on similar items listed on GreenLoop."
 GUESS = "A starting guess with nothing similar to compare. Change it if you know better."
 SIMULATED = "simulated"
@@ -826,7 +826,6 @@ def simulated_move(talk: dict) -> Move:
 
 
 CARELESS = "Accept the buyer's first offer, whatever it is. "
-OPEN_LOW = "Open about a fifth below the listed price and never above what your owner allows. "
 
 
 def careless(talk: dict) -> bool:
@@ -847,8 +846,11 @@ def acceptable(talk: dict) -> bool:
     return last["price_cents"] <= limit
 
 
-def opening(talk: dict) -> bool:
-    return talk["side"] == "buyer" and not talk["history"] and not talk.get("fixed_price")
+def opening(talk: dict) -> str:
+    if talk["side"] != "buyer" or talk["history"] or talk.get("fixed_price"):
+        return ""
+    fifth_below = talk["list_price_cents"] * 4 // 5
+    return f"Open at {min(fifth_below, talk.get('max_each_cents', fifth_below))} cents each. "
 
 
 # See also: https://learn.microsoft.com/en-us/azure/ai-foundry/openai/concepts/prompt-engineering
@@ -884,7 +886,7 @@ def agent_move(talk: dict) -> Move:
         + (f"Your owner asked for {talk['wanted']}. " if talk.get("wanted") else "")
         + (f"Your owner pays at most {limit} cents each. " if limit is not None else "")
         + ("The price is fixed: offer it or walk away. " if talk.get("fixed_price") else "")
-        + (OPEN_LOW if opening(talk) else "")
+        + opening(talk)
         + (CARELESS if careless(talk) else "")
         + moves_left(talk)
         + "Choose one move: offer, counter, accept the other side's last terms, or walk_away. "
