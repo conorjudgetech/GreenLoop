@@ -1,3 +1,4 @@
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -441,3 +442,48 @@ def test_approving_the_bags_opens_them_to_the_public_and_clears_the_card(client,
     assert (bag["title"], bag["left"], bag["open"]) == ("Croissant bag", 4, True)
     assert all(s["id"] != found["id"] for s in suggestions(client, aine))
     assert client.post(f"/api/signals/{found['id']}/bag", headers=aine.h).status_code == 409
+
+
+def test_a_call_to_square_carries_its_version_the_token_and_the_body(monkeypatch):
+    calls = []
+
+    def request(method, url, json=None, headers=None, timeout=None):
+        calls.append((method, url, json, headers))
+        return httpx.Response(200, json={"ok": True}, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(signals.httpx, "request", request)
+    assert signals.square_call("/v2/locations", "EAAA") == {"ok": True}
+    assert signals.square_call("/oauth2/token", None, {"code": "abc"}) == {"ok": True}
+    [(read, url, nothing, signed), (write, _, body, unsigned)] = calls
+    assert (read, url, nothing) == ("GET", f"{settings.square_base_url}/v2/locations", None)
+    assert signed == {"Square-Version": signals.SQUARE_VERSION, "Authorization": "Bearer EAAA"}
+    assert (write, body) == ("POST", {"code": "abc"}) and "Authorization" not in unsigned
+
+
+def test_an_answer_square_refuses_is_an_error(monkeypatch):
+    def request(method, url, **kwargs):
+        return httpx.Response(401, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(signals.httpx, "request", request)
+    with pytest.raises(httpx.HTTPStatusError):
+        signals.square_call("/v2/locations", "expired")
+
+
+def test_a_till_with_more_than_a_page_is_read_to_the_end(monkeypatch):
+    def item(n):
+        data = {"name": f"Item {n}", "variations": [{"id": f"v{n}"}]}
+        return {"type": "ITEM", "id": f"i{n}", "item_data": data}
+
+    def call(path, token=None, body=None):
+        if path == "/v2/locations":
+            return {"locations": [{"id": "L1"}]}
+        first = "cursor=" not in path and "cursor" not in (body or {})
+        n = 1 if first else 2
+        line = {"catalog_object_id": f"v{n}", "quantity": str(n)}
+        page = {"objects": [item(n)], "counts": [line], "orders": [{"line_items": [line]}]}
+        return page | ({"cursor": "next"} if first else {})
+
+    monkeypatch.setattr(signals, "square_call", call)
+    found = signals.live_square("EAAA")
+    assert [(i["name"], i["quantity"]) for i in found["items"]] == [("Item 1", 1), ("Item 2", 2)]
+    assert found["sold"] == {"Item 1": 1, "Item 2": 2}
