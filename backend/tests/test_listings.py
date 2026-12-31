@@ -295,3 +295,9 @@ def test_the_owner_can_change_the_brand(client, signup, listing):
     item = listing(aine, "4 chairs", publish=False)
     changed = client.patch(f"/api/listings/{item['id']}", json={"brand": "Thonet"}, headers=aine.h)
     assert changed.json()["brand"] == "Thonet"
+
+
+@pytest.mark.parametrize("kind, status", [(b"WEBP", 201), (b"WAVE", 422)])
+def test_a_webp_photo_is_told_from_other_files_of_its_family(client, signup, kind, status):
+    data = b"RIFF" + b"\x00" * 4 + kind + b"\x00" * 32
+    assert draft_photo(client, signup(), "shelf.webp", data, "image/webp").status_code == status
