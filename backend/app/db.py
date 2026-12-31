@@ -1,12 +1,15 @@
 import uuid
 from datetime import UTC, datetime
 
+from fastapi import Depends
 from sqlalchemy import DateTime, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import TypeDecorator
 
 from app.config import settings
+
+CALLS_AT_ONCE = 10
 
 
 def utcnow() -> datetime:
@@ -49,7 +52,12 @@ engine = make_engine(settings.database_url)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
 
 
-def get_db():
+async def turn():
+    yield
+
+
+# Source: https://fastapi.tiangolo.com/advanced/advanced-dependencies/#limit-dependency-concurrency
+def get_db(_: None = Depends(turn, max_concurrency=CALLS_AT_ONCE)):
     with SessionLocal() as db:
         yield db
 

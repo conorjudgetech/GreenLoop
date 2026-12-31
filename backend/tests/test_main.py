@@ -1,10 +1,16 @@
+import asyncio
 import runpy
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
+from app import auth, db, main
 from app.config import DEFAULT_JWT_SECRET, Settings, settings
 from app.db import make_engine
+from app.models import Business
 
 
 def test_health_reports_simulated_modes_by_default(client):
@@ -108,3 +114,28 @@ def test_the_app_serves_the_web_app_beside_the_api_when_it_is_told_where_it_is(
 def test_a_postgresql_address_is_opened_with_psycopg(scheme):
     engine = make_engine(f"{scheme}://greenloop@db.example:5432/greenloop")
     assert engine.url.drivername == "postgresql+psycopg" and engine.url.host == "db.example"
+
+
+def test_more_calls_than_connections_all_get_an_answer(monkeypatch, tmp_path):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'busy.db'}",
+        connect_args={"check_same_thread": False},
+        pool_size=db.CALLS_AT_ONCE,
+        max_overflow=0,
+        pool_timeout=2,
+    )
+    db.Base.metadata.create_all(engine)
+    monkeypatch.setattr(db, "SessionLocal", sessionmaker(engine, expire_on_commit=False))
+    with db.SessionLocal() as session:
+        owner = Business(email="a@test.example", password_hash="!", name="Busy", area="Smithfield")
+        session.add(owner)
+        session.commit()
+        headers = {"Authorization": f"Bearer {auth.make_token(owner.id)}"}
+
+    async def all_at_once():
+        app = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=app, base_url="http://test") as client:
+            calls = [client.get("/api/me", headers=headers) for _ in range(120)]
+            return await asyncio.gather(*calls)
+
+    assert {r.status_code for r in asyncio.run(all_at_once())} == {200}
