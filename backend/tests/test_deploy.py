@@ -342,6 +342,20 @@ def test_the_payments_job_takes_its_key_from_the_stripe_secret_and_needs_it_for_
     assert "tests/test_stripe_test_mode.py" in rest[-1]["run"]
 
 
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_payments_job_ends_as_its_tests_did_and_says_so(tmp_path, code):
+    script = step("checks.yml", "Check the payments against Stripe's test mode")["run"]
+    pytest_stand_in = tmp_path / ".venv" / "bin" / "pytest"
+    pytest_stand_in.parent.mkdir(parents=True)
+    pytest_stand_in.write_text(f"#!/bin/sh\necho '=== 15 done ==='\nexit {code}\n")
+    pytest_stand_in.chmod(0o755)
+    summary = tmp_path / "summary"
+    env = {"GITHUB_STEP_SUMMARY": str(summary), "PATH": "/usr/bin:/bin"}
+    done = subprocess.run(["bash", "-e", "-c", script], env=env, cwd=tmp_path, capture_output=True)
+    assert done.returncode == code
+    assert summary.read_text().startswith("Payments:  15 done")
+
+
 def test_without_a_reset_key_the_journey_stops_with_one_line():
     script = journey_steps()[0]["run"]
     env = {"RESET_KEY": "", "PATH": "/usr/bin:/bin"}

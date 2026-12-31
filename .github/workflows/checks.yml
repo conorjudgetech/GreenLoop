@@ -35,8 +35,11 @@ jobs:
       - name: Check the payments against Stripe's test mode
         if: env.STRIPE_CHECK_KEY != ''
         run: |
-          .venv/bin/pytest -v tests/test_stripe_test_mode.py | tee pytest.out
+          set -o pipefail
+          code=0
+          .venv/bin/pytest -v tests/test_stripe_test_mode.py | tee pytest.out || code=$?
           echo "Payments: $(tail -1 pytest.out | tr -d '=')" >> "$GITHUB_STEP_SUMMARY"
+          exit $code
 
   journey:
     runs-on: ubuntu-latest
