@@ -165,7 +165,8 @@ def cancel_deal(db: Session, deal: Deal, by: Business, reason: str) -> None:
 
 # See also: https://docs.stripe.com/payments/place-a-hold-on-a-payment-method
 def release_uncollected(db: Session, deal: Deal) -> None:
-    payments.release(deal.payment_ref)
+    if not payments.released(deal.payment_ref):
+        return
     deal.status = "cancelled"
     add_event(db, deal, "system", "cancelled", "Cancelled: not collected within 48 hours.")
     reopen(deal.listing)

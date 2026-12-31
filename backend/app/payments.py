@@ -69,8 +69,23 @@ def capture(payment_ref: str | None) -> bool:
 
 # Source: https://docs.stripe.com/api/payment_intents/cancel
 def release(payment_ref: str | None) -> None:
-    if live() and payment_ref:
-        stripe_api().PaymentIntent.cancel(payment_ref)
+    if not live() or not payment_ref:
+        return
+    stripe = stripe_api()
+    try:
+        stripe.PaymentIntent.cancel(payment_ref)
+    except stripe.InvalidRequestError:
+        if stripe.PaymentIntent.retrieve(payment_ref).status != "canceled":
+            raise
+
+
+def released(payment_ref: str | None) -> bool:
+    try:
+        release(payment_ref)
+    except stripe_api().StripeError as exc:
+        log.warning("Stripe did not release a hold: %s", type(exc).__name__)
+        return False
+    return True
 
 
 def read_webhook(payload: bytes, signature: str) -> dict:

@@ -497,6 +497,55 @@ def test_an_uncollected_hold_on_a_saved_card_is_released(client, db, agreed, str
     assert client.get(f"/api/deals/{deal_id}", headers=candles.h).json()["status"] == "cancelled"
 
 
+def overdue_hold(client, db, agreed):
+    aine, candles, deal_id = agreed
+    add_card(client, candles)
+    approve_both(client, aine, candles, deal_id)
+    db.get(Deal, deal_id).pickup_at = utcnow() - timedelta(hours=49)
+    db.commit()
+    return aine, deal_id
+
+
+def refused(*args, **kwargs):
+    raise stripe.InvalidRequestError("This hold can no longer be cancelled.", None)
+
+
+def away(*args, **kwargs):
+    raise stripe.APIConnectionError("Stripe is away")
+
+
+def test_home_opens_when_stripe_has_already_dropped_a_hold(
+    client, db, agreed, signup, stripe_mode, monkeypatch
+):
+    aine, deal_id = overdue_hold(client, db, agreed)
+    monkeypatch.setattr(stripe.PaymentIntent, "cancel", refused)
+    monkeypatch.setattr(stripe.PaymentIntent, "retrieve", lambda ref: NS(status="canceled"))
+    other = signup("Ringsend Upholstery", "Ringsend")
+    assert client.get("/api/today", headers=other.h).status_code == 200
+    assert client.get(f"/api/deals/{deal_id}", headers=aine.h).json()["status"] == "cancelled"
+
+
+def test_home_opens_while_stripe_is_away_and_the_hold_is_released_later(
+    client, db, agreed, signup, stripe_mode, monkeypatch
+):
+    aine, deal_id = overdue_hold(client, db, agreed)
+    working = stripe.PaymentIntent.cancel
+    monkeypatch.setattr(stripe.PaymentIntent, "cancel", away)
+    other = signup("Ringsend Upholstery", "Ringsend")
+    assert client.get("/api/today", headers=other.h).status_code == 200
+    assert client.get(f"/api/deals/{deal_id}", headers=aine.h).json()["status"] == "paid"
+    monkeypatch.setattr(stripe.PaymentIntent, "cancel", working)
+    assert client.get(f"/api/deals/{deal_id}", headers=aine.h).json()["status"] == "cancelled"
+    assert stripe_mode["cancel"] == ("pi_card",)
+
+
+def test_a_payment_that_was_taken_is_not_taken_for_a_released_hold(stripe_mode, monkeypatch):
+    monkeypatch.setattr(stripe.PaymentIntent, "cancel", refused)
+    monkeypatch.setattr(stripe.PaymentIntent, "retrieve", lambda ref: NS(status="succeeded"))
+    with pytest.raises(stripe.InvalidRequestError):
+        payments.release("pi_card")
+
+
 def test_a_checkout_hold_goes_to_a_seller_with_payouts(client, db, agreed, stripe_mode):
     aine, candles, deal_id = agreed
     seller = db.get(Business, aine.id)
