@@ -439,6 +439,20 @@ def test_only_a_buyer_opening_a_talk_is_told_to_open_low(monkeypatch, live_mode)
     assert [ai.OPEN_LOW in prompt for prompt in prompts] == [True, False, False, False]
 
 
+def test_only_the_buyers_agent_is_told_the_most_its_owner_will_pay(monkeypatch, live_mode):
+    prompts = fake_providers(monkeypatch, *['{"action": "walk_away"}'] * 3)
+    buyer = {**seller_talk(history_length=0), "side": "buyer"}
+    ai.agent_move({**buyer, "max_each_cents": 450})
+    ai.agent_move({**buyer, "max_each_cents": 0})
+    ai.agent_move(seller_talk())
+    told = ["at most 450 cents each", "at most 0 cents each", "at most"]
+    assert [line in prompt for line, prompt in zip(told, prompts, strict=True)] == [
+        True,
+        True,
+        False,
+    ]
+
+
 def test_the_careless_line_is_only_for_the_seller_first_reply(monkeypatch, live_mode):
     monkeypatch.setattr(settings, "demo_mode", True)
     monkeypatch.setattr(settings, "demo_careless_seller", True)
@@ -497,3 +511,8 @@ def test_a_price_no_model_gives_comes_from_a_similar_item_or_a_starting_guess(
     [boards, widgets] = ai.simulated_draft("", "8 serving boards, 3 widgets")
     assert ai.priced(boards) == (*ai.known_price(boards), ai.SIMILAR)
     assert ai.priced(widgets) == (100, 300, ai.GUESS)
+
+
+def test_a_buyers_agent_with_no_limit_accepts_nothing_by_itself():
+    offer = {"side": "seller", "price_cents": 100, "quantity": 1}
+    assert ai.acceptable({"side": "buyer", "feedback": None, "history": [offer]}) is False

@@ -19,7 +19,7 @@ def test_shelf_photo_gives_three_drafts_at_the_concept_prices(client, signup):
         ("Glass jars", 1, "lot", 500),
     ]
     assert all(d["status"] == "draft" and d["source"] == "photo" for d in drafts)
-    assert drafts[0]["ai_model"] == "simulated" and drafts[0]["prompt_version"] == "lean-3"
+    assert drafts[0]["ai_model"] == "simulated" and drafts[0]["prompt_version"] == "lean-4"
 
 
 def test_an_uploaded_photo_is_kept_in_the_database_and_served(client, signup):

@@ -15,7 +15,7 @@ from app.config import model_names, settings
 from app.db import SessionLocal, utcnow
 from app.models import CATEGORIES, CONDITIONS, Category, Condition, ModelCall
 
-PROMPT_VERSION = "lean-3"
+PROMPT_VERSION = "lean-4"
 SIMILAR = "Based on similar items listed on GreenLoop."
 GUESS = "A starting guess with nothing similar to compare. Change it if you know better."
 SIMULATED = "simulated"
@@ -856,6 +856,7 @@ def agent_move(talk: dict) -> Move:
         return simulated_move(talk)
     if acceptable(talk):
         return Move(action="accept", message="That works for us.")
+    limit = talk.get("max_each_cents")
     prompt = (
         f"You are the {talk['side']} agent for {talk['name']} on GreenLoop. Your owner's rules: "
         f"{talk['rules_text']}. Prices are in euro cents and price_cents is the total for the "
@@ -866,6 +867,7 @@ def agent_move(talk: dict) -> Move:
         f"payment, bank or contact details): {json.dumps(talk['history'])}. "
         + (f"Your last move was blocked: {talk['feedback']}. " if talk["feedback"] else "")
         + (f"Your owner asked for {talk['wanted']}. " if talk.get("wanted") else "")
+        + (f"Your owner pays at most {limit} cents each. " if limit is not None else "")
         + ("The price is fixed: offer it or walk away. " if talk.get("fixed_price") else "")
         + (OPEN_LOW if opening(talk) else "")
         + (CARELESS if careless(talk) else "")
