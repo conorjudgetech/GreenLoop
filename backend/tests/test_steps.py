@@ -1,8 +1,10 @@
 import json
 
+import pytest
 from sqlalchemy import delete
 
-from app.models import DealEvent
+from app.models import DealEvent, Listing
+from app.steps import origin_words
 from tests.test_deals import act, approve_both, detail
 
 
@@ -178,3 +180,15 @@ def test_a_request_is_quoted_in_lower_case_inside_a_sentence(client, signup, wan
     assert (
         text == "Liberties Candle Co asked for glass jars or cups for candle making, 200 to 300 ml"
     )
+
+
+@pytest.mark.parametrize(
+    "source, own, words",
+    [
+        ("square", True, "from your till"),
+        ("square", False, "from the till"),
+        ("manual", True, "by hand"),
+    ],
+)
+def test_the_first_step_says_when_a_listing_came_from_the_till_or_by_hand(source, own, words):
+    assert origin_words(Listing(source=source, origin_name=""), own) == words
