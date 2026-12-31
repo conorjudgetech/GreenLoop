@@ -1,6 +1,7 @@
 import json
 import time
 
+import httpx
 import pytest
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -22,6 +23,7 @@ SEALED = (
     "pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
 )
 APPLE = "https://web.push.apple.com/QGuQyavXutnMH4nY8wKTGYwSLaKtgUj8Zq"
+SEND = push.send
 PHONE = {"endpoint": APPLE, "keys": {"p256dh": PHONE_PUBLIC, "auth": AUTH}}
 
 
@@ -129,3 +131,35 @@ def test_a_gone_phone_is_forgotten(client, signup, monkeypatch, db):
     monkeypatch.setattr(push, "send", lambda *args: 410)
     client.post("/api/push/test", headers=cafe.h)
     assert db.query(push.PushSubscription).count() == 0
+
+
+def test_a_notification_goes_out_sealed_and_signed(monkeypatch):
+    sent = {}
+
+    def post(url, content, headers, timeout):
+        sent.update(url=url, content=content, headers=headers)
+        return httpx.Response(201)
+
+    monkeypatch.setattr(push.httpx, "post", post)
+    assert SEND(APPLE, PHONE_PUBLIC, AUTH, {"title": "Approve a deal"}) == 201
+    assert sent["url"] == APPLE and b"Approve" not in sent["content"]
+    assert sent["headers"]["Content-Encoding"] == "aes128gcm"
+    assert sent["headers"]["Authorization"].startswith("vapid t=")
+
+
+def test_a_push_service_that_is_away_does_not_stop_the_next_phone(client, signup, monkeypatch, db):
+    cafe, told = signup(), []
+    google = "https://fcm.googleapis.com/fcm/send/abc"
+    for endpoint in (APPLE, google):
+        body = {**PHONE, "endpoint": endpoint}
+        assert client.post("/api/push/subscriptions", json=body, headers=cafe.h).is_success
+
+    def send(endpoint, *rest):
+        if endpoint == APPLE:
+            raise httpx.ConnectError("away")
+        told.append(endpoint)
+        return 201
+
+    monkeypatch.setattr(push, "send", send)
+    client.post("/api/push/test", headers=cafe.h)
+    assert told == [google] and db.query(push.PushSubscription).count() == 2
