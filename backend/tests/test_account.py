@@ -182,6 +182,11 @@ def test_an_individual_registers_with_an_address_and_the_area_is_found_from_it(c
     )
 
 
+def test_an_organisation_registers_as_a_kind_of_its_own(signup):
+    kitchen = signup("Smithfield Community Kitchen", "Smithfield", kind="charity")
+    assert (kitchen.kind, kitchen.area) == ("charity", "Smithfield")
+
+
 def test_an_address_outside_the_areas_is_turned_away(client):
     r = individual(client, "Main Street, Galway")
     assert r.status_code == 422 and r.json()["error"]["code"] == "unknown_address"
