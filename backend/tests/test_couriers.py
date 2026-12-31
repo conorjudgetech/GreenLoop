@@ -259,3 +259,16 @@ def test_a_real_cancel_tells_gophr_the_order_was_cancelled(client, agreed, gophr
     method, url, body, _ = server.calls[2]
     assert (method, url) == ("POST", f"{couriers.SANDBOX}/jobs/job-1/cancel")
     assert body == {"cancelled_reason": "ORDER_CANCELLED"}
+
+
+def test_gophr_not_answering_is_said_and_nothing_is_booked(client, agreed, monkeypatch):
+    def away(*args, **kwargs):
+        raise httpx.ConnectError("no route")
+
+    aine, candles, deal_id = agreed
+    phones(client, aine, candles)
+    paid(client, aine, candles, deal_id)
+    monkeypatch.setattr(settings, "gophr_api_key", "sand-key")
+    monkeypatch.setattr(couriers.httpx, "request", away)
+    r = client.get(f"/api/deals/{deal_id}/courier/quote", headers=candles.h)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "courier_down"
