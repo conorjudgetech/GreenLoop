@@ -1,4 +1,5 @@
 import os
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "sqlite://")
@@ -56,7 +57,8 @@ def no_failed_logins():
 @pytest.fixture
 def signup(client):
     def make(name="Áine's Café", area="Stoneybatter", kind="business", **rules):
-        email = "".join(c for c in name.lower() if c.isalnum()) + "@test.example"
+        plain = unicodedata.normalize("NFKD", name.lower()).encode("ascii", "ignore").decode()
+        email = "".join(c for c in plain if c.isalnum()) + "@test.example"
         body = {"email": email, "password": PASSWORD, "name": name, "kind": kind, "area": area}
         r = client.post("/api/auth/register", json=body)
         assert r.status_code == 201, r.text
