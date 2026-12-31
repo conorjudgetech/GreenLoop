@@ -4,7 +4,7 @@ const remote = process.env.E2E_URL
 const viewport = { width: 390, height: 844 }
 
 export default defineConfig(remote ? {
-  projects: [{ name: 'checks', testDir: 'checks' }, { name: 'journey', testDir: 'e2e', testMatch: 'journey.spec.ts' }],
+  projects: [{ name: 'checks', testDir: 'checks' }],
   timeout: 300_000,
   workers: 1,
   reporter: 'list',

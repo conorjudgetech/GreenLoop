@@ -78,14 +78,3 @@ export function report(line: string) {
 export function mode(m: Modes) {
   return `AI ${m.ai}, payments ${m.payments}`
 }
-
-export async function journeyBlocked(request: APIRequestContext) {
-  const m = await modes(request)
-  if (m.ai !== 'simulated' || m.payments !== 'simulated') return `The journey runs only with simulated AI and payments, and this app has ${mode(m)}.`
-  for (const handle of ['aine', 'workshop']) {
-    const headers = await login(request, `${handle}@greenloop.example`)
-    const passkeys = await (await request.get('/api/passkeys', { headers })).json()
-    if (passkeys.length) return `${handle}@greenloop.example has a passkey, so a browser cannot approve as it.`
-  }
-  return ''
-}

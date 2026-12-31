@@ -142,7 +142,7 @@ Type these in Terminal on the Mac, one numbered step at a time and in this order
     git push origin main:checks
     ```
 
-    Three jobs run side by side and write what they found in the run's summary. Payments runs the app's payment code against Stripe's test mode with `STRIPE_SECRET_KEY`, or passes with a note when there is none. Models is step 11's comparison with its default models. Journey resets the demo data, runs the browser checks against the app (two agents agree a price, a bag is ordered and collected, a card is removed and added, a passkey approves a deal) and resets it again, pass or fail. They never sign in as the café, the grower, the farm or the workshop; the original boards journey runs as the café and the workshop only while both are without a passkey and everything is simulated. To read the last run: `gh run view --log "$(gh run list --workflow checks.yml --limit 1 --json databaseId --jq '.[0].databaseId')"`.
+    Three jobs run side by side and write what they found in the run's summary. Payments runs the app's payment code against Stripe's test mode with `STRIPE_SECRET_KEY`, or passes with a note when there is none. Models is step 11's comparison with its default models. Journey resets the demo data, runs the browser checks against the app (two agents agree a price, a bag is ordered and collected, a card is removed and added, a passkey approves a deal) and resets it again, pass or fail. They never sign in as the café, the grower, the farm or the workshop. To read the last run: `gh run view --log "$(gh run list --workflow checks.yml --limit 1 --json databaseId --jq '.[0].databaseId')"`.
 
 ## What the bootstrap creates
 

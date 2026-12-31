@@ -1,13 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { journeyBlocked, report, signIn } from '../checks/app'
+import { signIn } from '../checks/app'
 
 test.use({ viewport: { width: 1920, height: 1080 } })
-
-test.beforeEach(async ({ request }) => {
-  const reason = process.env.E2E_URL ? await journeyBlocked(request) : ''
-  if (reason) report(`Journey: skipped. ${reason}`)
-  test.skip(!!reason, reason)
-})
 
 test('the boards journey, from a sentence to a scanned handover', async ({ page: aine, browser }) => {
   await signIn(aine, 'aine@greenloop.example')
