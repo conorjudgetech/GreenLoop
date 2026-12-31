@@ -35,7 +35,7 @@ env:
   AI_READ_ORDER: ${{ vars.AI_READ_ORDER || 'azure,gemini' }}
   AI_MOVE_ORDER: ${{ vars.AI_MOVE_ORDER || 'azure,gemini' }}
   PASSKEYS: ${{ vars.PASSKEYS || 'optional' }}
-  OPERATOR_EMAILS: ${{ vars.OPERATOR_EMAILS }}
+  OPERATOR_EMAILS: ${{ secrets.OPERATOR_EMAILS }}
   GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
   MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
   SMTP_HOST: ${{ vars.SMTP_HOST }}

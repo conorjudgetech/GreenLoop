@@ -205,7 +205,7 @@ Every setting the app reads, and where the deployed app gets it.
 | `GEOCODER_URL` | Not needed: komoot's public Photon server by default, which suggests addresses as people type, within fair use. Set it empty to switch the address lookup off without a new release; addresses are then placed by their Dublin district |
 | `GOOGLE_CLIENT_ID`, `MICROSOFT_CLIENT_ID` | Repository variables. Each sign-in button shows only when its client id and secret are both there |
 | `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_SECRET` | Secrets you add by hand. The redirect address to register with each is `{PUBLIC_URL}/api/auth/google/callback` or `{PUBLIC_URL}/api/auth/microsoft/callback` |
-| `OPERATOR_EMAILS` | Repository variable. The sign-in emails, separated by commas, of the accounts that see the operator page. Nobody sees it when unset |
+| `OPERATOR_EMAILS` | A secret you add by hand. The sign-in emails, separated by commas, of the accounts that see the operator page. Nobody sees it when unset |
 | `AZURE_OPENAI_KEY` | Not needed: the app signs in with its identity instead |
 | `SQUARE_MODE`, `SQUARE_APP_ID` | Repository variables. Left out of the app when not there, so the till is simulated |
 | `SQUARE_APP_SECRET` | A secret you add by hand. Passed with `SQUARE_APP_ID` when both are there |
