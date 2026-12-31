@@ -1,6 +1,7 @@
 import pytest
 
-from app import ai
+from app import ai, say
+from app.db import ApiError
 from app.deals import available
 from app.models import Listing
 from app.say import WHAT
@@ -210,3 +211,12 @@ def test_a_live_answer_sees_only_the_accounts_own_facts(client, signup, listing,
     said = client.post("/api/say", json={"text": "How many listings?"}, headers=aine.h).json()
     assert said == {"kind": "reply", "text": "You have one listing up."}
     assert '"listings": ["Chairs (listed)"]' in seen["prompt"]
+
+
+def test_a_fault_that_is_not_about_the_words_is_passed_on(client, signup, monkeypatch):
+    def away(*args, **kwargs):
+        raise ApiError(503, "away", "Not now.")
+
+    monkeypatch.setattr(say, "read_words", away)
+    r = client.post("/api/say", json={"text": "12 keep cups"}, headers=signup().h)
+    assert r.status_code == 503 and r.json()["error"]["message"] == "Not now."
