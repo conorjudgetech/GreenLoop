@@ -9,8 +9,9 @@ from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import select
 
 from app.config import settings
+from app.connector import deal_line
 from app.main import app
-from app.models import Connection, Deal, Listing, Want
+from app.models import Business, Connection, Deal, Listing, Want
 
 COMPOST = "40 kg of spent mushroom compost, free"
 HEADERS = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"}
@@ -320,3 +321,36 @@ def test_words_with_no_amount_take_the_amount_the_seller_last_listed(client, gro
     tool(client, path, "tell_greenloop", words="Spent compost is full. Find a buyer for it.")
     latest = db.scalars(select(Listing).order_by(Listing.created_at.desc())).first()
     assert (latest.title, latest.quantity, latest.unit) == ("Spent mushroom compost", 40, "kg")
+
+
+def test_an_item_with_a_price_is_listed_at_so_much_each(client, grower):
+    said = tool(client, link_for(client, grower), "tell_greenloop", words="12 keep cups, €3 each")
+    assert said == "Listed: 12 keep cups for €3.00 each.\nNo match yet."
+
+
+def test_an_offer_that_came_to_nothing_is_said_to_both(client, grower, garden, db):
+    rules = client.get("/api/rules", headers=garden.h).json()
+    client.put("/api/rules", json={**rules, "max_distance_km": 1}, headers=garden.h)
+    said = tool(client, link_for(client, grower), "tell_greenloop", words=COMPOST)
+    assert said.splitlines()[1] == "Offered to Phibsborough Garden. No deal this time."
+    [deal] = db.scalars(select(Deal))
+    buyer = db.get(Business, garden.id)
+    assert deal_line(deal, buyer) == "Asked Drumcondra Mushroom Co. No deal this time."
+
+
+def test_a_deal_that_waits_for_payment_says_so(client, grower, garden, db):
+    tool(client, link_for(client, grower), "tell_greenloop", words=COMPOST)
+    [deal] = db.scalars(select(Deal))
+    deal.status, deal.price_cents = "approved", 500
+    said = deal_line(deal, db.get(Business, garden.id))
+    assert said.endswith("for €5.00. Payment waits in GreenLoop under Needs you.")
+
+
+def test_today_tells_the_seller_what_to_hand_over(client, grower, garden, db):
+    path = link_for(client, grower)
+    tool(client, path, "tell_greenloop", words=COMPOST)
+    [deal] = db.scalars(select(Deal))
+    for party in (grower, garden):
+        client.post(f"/api/deals/{deal.id}/approve", headers=party.h)
+    said = tool(client, path, "today").splitlines()
+    assert said[2].startswith("Hand over 40 kg spent mushroom compost to Phibsborough Garden, ")
