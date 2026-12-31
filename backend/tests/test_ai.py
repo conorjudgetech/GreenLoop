@@ -488,3 +488,12 @@ def test_a_live_model_reads_a_request_and_code_reads_it_when_none_answers(monkey
 
 def test_a_request_too_short_to_tidy_keeps_the_owners_own_words():
     assert ai.simulated_want("ox.").text == "ox."
+
+
+def test_a_price_no_model_gives_comes_from_a_similar_item_or_a_starting_guess(
+    monkeypatch, live_mode
+):
+    fake_providers(monkeypatch, "nonsense")
+    [boards, widgets] = ai.simulated_draft("", "8 serving boards, 3 widgets")
+    assert ai.priced(boards) == (*ai.known_price(boards), ai.SIMILAR)
+    assert ai.priced(widgets) == (100, 300, ai.GUESS)
