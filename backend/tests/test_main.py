@@ -1,4 +1,8 @@
-from app.config import DEFAULT_JWT_SECRET, Settings
+import runpy
+
+import pytest
+
+from app.config import DEFAULT_JWT_SECRET, Settings, settings
 
 
 def test_health_reports_simulated_modes_by_default(client):
@@ -73,3 +77,15 @@ def test_an_unknown_model_in_an_order_is_refused():
 def test_the_careless_demo_seller_is_off_by_default():
     assert Settings({}).demo_careless_seller is False
     assert Settings({"DEMO_CARELESS_SELLER": "true"}).demo_careless_seller is True
+
+
+@pytest.mark.parametrize("length, refused", [(31, True), (32, False)])
+def test_production_needs_a_signing_secret_of_32_characters(length, refused):
+    env = {"ENV": "production", "DEMO_MODE": "true", "JWT_SECRET": "x" * length}
+    assert bool(Settings(env).problems()) is refused
+
+
+def test_the_app_does_not_start_while_a_setting_has_a_problem(monkeypatch):
+    monkeypatch.setattr(settings, "payments_mode", "live")
+    with pytest.raises(RuntimeError, match="Refusing to start: PAYMENTS_MODE"):
+        runpy.run_module("app.main")
