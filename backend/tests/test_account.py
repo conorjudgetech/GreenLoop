@@ -2,7 +2,7 @@ import jwt
 import pytest
 
 from app.auth import check_password, hash_password
-from app.config import settings
+from app.config import Settings, settings
 from app.models import Business
 from tests.conftest import JPEG, PASSWORD
 
@@ -230,3 +230,9 @@ def test_a_profile_photo_must_be_a_photo(client, signup):
     face = {"photo": ("me.txt", b"hello", "text/plain")}
     r = client.post("/api/me/face", files=face, headers=signup().h)
     assert r.status_code == 422 and r.json()["error"]["code"] == "bad_photo"
+
+
+def test_a_password_is_hashed_with_a_cost_of_12(monkeypatch):
+    monkeypatch.setattr(settings, "bcrypt_rounds", Settings({}).bcrypt_rounds)
+    hashed = hash_password(PASSWORD)
+    assert hashed.startswith("$2b$12$") and check_password(PASSWORD, hashed)
