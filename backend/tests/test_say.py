@@ -50,6 +50,17 @@ def test_a_price_in_the_owners_words_is_the_listing_price(client, signup):
 
 
 @pytest.mark.parametrize(
+    "text, quantity", [("three chairs", 3), ("Fifteen chairs", 15), ("more chairs", 8)]
+)
+def test_a_number_in_words_is_kept_and_no_number_takes_the_last_one(client, signup, text, quantity):
+    aine = signup()
+    for words in ("8 chairs", text):
+        said = client.post("/api/say", json={"text": words}, headers=aine.h).json()
+    [draft] = said["drafts"]
+    assert (draft["title"], draft["quantity"]) == ("Chairs", quantity)
+
+
+@pytest.mark.parametrize(
     "text", ["8 chairs, free", "8 chairs for free", "8 chairs, free to collect"]
 )
 def test_the_word_free_makes_the_listing_free_and_is_not_an_item(client, signup, text):

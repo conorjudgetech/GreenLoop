@@ -1,4 +1,3 @@
-import re
 from datetime import datetime
 from typing import Literal
 
@@ -29,7 +28,6 @@ router = APIRouter()
 PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 PHOTO_SIGNATURES = {"jpg": b"\xff\xd8\xff", "png": b"\x89PNG", "webp": b"RIFF"}
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
-DIGIT = re.compile(r"\d")
 
 
 def listing_out(listing: Listing, viewer: Business | None = None) -> dict:
@@ -134,7 +132,8 @@ def make_drafts(
             price_reason=why,
             prompt_version=ai.PROMPT_VERSION,
         )
-        before = last_listing(db, seller, item.title) if said and not DIGIT.search(said) else None
+        uncounted = said and not ai.COUNTED.search(said)
+        before = last_listing(db, seller, item.title) if uncounted else None
         if before:
             listing.quantity, listing.unit = before.quantity, before.unit
             listing.weight_kg = before.weight_kg
