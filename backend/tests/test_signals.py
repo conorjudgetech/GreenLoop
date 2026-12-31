@@ -378,17 +378,21 @@ def test_a_bin_that_sends_a_reading_is_listed_with_its_name_once(client, signup,
     assert (found["provider"], found["name"], found["status"]) == ("bin", "Bin 2", "connected")
 
 
-def test_a_bin_added_by_its_owner_gets_its_own_key_and_reports_with_it(client, signup):
+@pytest.mark.parametrize(("kind", "name"), [("bin", "Back door bin"), ("system", "Stock system")])
+def test_a_device_added_by_its_owner_gets_its_own_key_and_reports_with_it(
+    client, signup, kind, name
+):
     aine = signup(bin_full_kg=2)
-    added = client.post("/api/connections/devices", json={"name": "Back door bin"}, headers=aine.h)
+    body = {"kind": kind, "name": name}
+    added = client.post("/api/connections/devices", json=body, headers=aine.h)
     assert added.status_code == 201 and "access_token" not in added.json()
     key = {"X-Device-Key": added.json()["key"]}
     assert client.post("/api/devices/readings", json=GROUNDS, headers=key).status_code == 202
     [found] = suggestions(client, aine)
     [draft] = client.post(f"/api/signals/{found['id']}/list", headers=aine.h).json()["drafts"]
-    assert draft["origin"] == {"kind": "bin", "name": "Back door bin"}
+    assert draft["origin"] == {"kind": "bin", "name": name}
     [listed] = client.get("/api/connections", headers=aine.h).json()
-    assert "key" not in listed and "access_token" not in listed
+    assert listed["provider"] == kind and "key" not in listed and "access_token" not in listed
 
 
 def test_the_key_of_a_bin_that_was_removed_is_refused(client, signup):
