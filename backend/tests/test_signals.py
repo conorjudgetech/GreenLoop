@@ -1,9 +1,13 @@
+import asyncio
+from datetime import UTC, datetime
+
 import httpx
 import pytest
 from sqlalchemy import select
 
 from app import ai, signals
 from app.config import settings
+from app.db import ApiError
 from app.models import Connection
 
 SNAPSHOT = {
@@ -487,3 +491,39 @@ def test_a_till_with_more_than_a_page_is_read_to_the_end(monkeypatch):
     found = signals.live_square("EAAA")
     assert [(i["name"], i["quantity"]) for i in found["items"]] == [("Item 1", 1), ("Item 2", 2)]
     assert found["sold"] == {"Item 1": 1, "Item 2": 2}
+
+
+def test_one_till_that_does_not_answer_at_closing_does_not_stop_the_next(
+    client, signup, db, monkeypatch
+):
+    cafes = [signup(name) for name in ("First Café", "Second Café")]
+    for cafe in cafes:
+        connect(client, cafe)
+        client.patch("/api/me", json={"closes_at": "18:00"}, headers=cafe.h)
+    signals.checked_on.clear()
+    real, asked = signals.check_till, []
+
+    def check(session, business, connection, at_close):
+        asked.append(business.name)
+        if len(asked) == 1:
+            raise ApiError(502, "square_failed", "Square did not answer.")
+        return real(session, business, connection, at_close=at_close)
+
+    monkeypatch.setattr(signals, "check_till", check)
+    found = signals.check_at_close(db, datetime(2026, 12, 14, 18, 1, tzinfo=UTC))
+    assert len(asked) == 2 and found and {s.business_id for s in found} <= {c.id for c in cafes}
+
+
+def test_the_closing_time_is_looked_at_again_and_again(monkeypatch):
+    looks = []
+
+    def check(db, now):
+        looks.append(now)
+        if len(looks) == 3:
+            raise TimeoutError
+
+    monkeypatch.setattr(signals, "WATCH_SECONDS", 0)
+    monkeypatch.setattr(signals, "check_at_close", check)
+    with pytest.raises(TimeoutError):
+        asyncio.run(signals.watch_closing_time())
+    assert len(looks) == 3
